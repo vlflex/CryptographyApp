@@ -32,6 +32,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.session_factory = build_session_factory(engine)
     logger.info("Пул соединений PostgreSQL создан")
 
+    # Крипто-сервисы: пул RSA (OAEP-Стрибог) и ключ ЭЦП ГОСТ 34.10-2018
+    from app.crypto.rsa_service import RsaService
+    from app.crypto.signature_service import SignatureService
+
+    app.state.rsa_service = RsaService.from_keystore(
+        settings.rsa_keystore_path,
+        settings.active_rsa_key_id,
+    )
+    logger.info(
+        "RSA: загружено %d пар, активна %s",
+        len(app.state.rsa_service.key_ids()),
+        app.state.rsa_service.active_key_id,
+    )
+    app.state.signature_service = SignatureService.load_or_create(
+        settings.signature_key_path
+    )
+    logger.info("ЭЦП ГОСТ 34.10-2018: ключ %s готов", settings.signature_key_path)
+
     yield
 
     await engine.dispose()
