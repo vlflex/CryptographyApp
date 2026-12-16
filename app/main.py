@@ -16,7 +16,8 @@ from app.core.config import Settings, get_settings
 from app.core.db import build_engine, build_session_factory
 from app.core.exceptions import register_exception_handlers
 from app.core.logging_setup import setup_logging
-from app.routers import guest, health, records, ui
+from app.routers import guest, health, records, ui, auth
+from app.services.mail_service import get_mail_backend
 
 logger = logging.getLogger("app")
 
@@ -31,7 +32,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     engine = build_engine(settings.database_url, echo=False)
     app.state.engine = engine
     app.state.session_factory = build_session_factory(engine)
-    logger.info("Пул соединений PostgreSQL создан")
+    app.state.mail_backend = get_mail_backend(settings)
+    logger.info(
+        "Пул соединений PostgreSQL создан, mail-бэкенд: %s", settings.mail_backend
+    )
 
     yield
 
@@ -55,7 +59,10 @@ def create_app() -> FastAPI:
     app.include_router(records.admin_router)
     app.include_router(guest.router)
     app.include_router(ui.router)
+    app.include_router(auth.router)
     register_exception_handlers(app)
+
+
     return app
 
 
