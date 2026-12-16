@@ -55,10 +55,26 @@ class KuznechikService:
         except ValueError as exc:
             raise KeystoreError(f"ключ {key_id}: не hex-строка") from exc
 
+    @staticmethod
+    def _pad_procedure_3(data: bytes) -> bytes:
+        """Дополнение по процедуре 3 (ГОСТ 34.13-2018 п. 4.1.4).
+
+        К незаполненному финальному блоку (len % n != 0, включая пустые
+        данные) приписывается единица и нули до длины блока:
+        ``data || 1 || 0*``. Полностью заполненный блок не дополняется —
+        gostcrypto обрабатывает его корректно. Это обходит IndexError
+        библиотеки на данных короче блока (len < 16 байт).
+        """
+        rem = len(data) % KUZNECHIK_BLOCK_BYTES
+        if rem == 0:
+            return data
+        pad_len = KUZNECHIK_BLOCK_BYTES - rem
+        return data + b"\x80" + b"\x00" * (pad_len - 1)
+
     def _mac(self, data: bytes) -> bytes:
         """Имитовставка OMAC1 (MODE_MAC), s = 128 бит, дополнение процедурой 3."""
         mac_cipher = gostcipher.new("kuznechik", bytearray(self._mac_key), gostcipher.MODE_MAC)
-        mac_cipher.update(bytearray(data))
+        mac_cipher.update(bytearray(self._pad_procedure_3(data)))
         return bytes(mac_cipher.digest(KUZNECHIK_MAC_BYTES))
 
     def encrypt(
