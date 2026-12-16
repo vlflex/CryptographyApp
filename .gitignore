@@ -12,3 +12,4 @@ keystore/*
 uploads/
 gost_full.txt
 uv.lock
+.vscode
