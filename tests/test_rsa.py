@@ -2,6 +2,9 @@
 
 Кросс-совместимость с библиотекой ``cryptography`` проверяется при
 ``hash_func=hashlib.sha512`` (наш OAEP == RFC 8017 OAEP(SHA-512), MGF1-SHA-512).
+
+Требуется dev-пул keystore/rsa_keys.jsonl: 21 пара по 2048 бит
+(python scripts/generate_keys.py --pairs 21 --key-bits 2048).
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ KEY_ID = "rsa-2048-01"
 
 
 def _sha512(data: bytes) -> bytes:
+    """SHA-512 как HashFunc для кросс-проверки с cryptography."""
     return hashlib.sha512(data).digest()
 
 
@@ -40,13 +44,15 @@ def service() -> RsaService:
 
 @pytest.fixture(scope="module")
 def pair(service: RsaService) -> RsaKeyPair:
-    return service._resolve(None)  # noqa: SLF001 — доступ к активной паре пула
+    """Активная пара пула (доступ к приватному резолверу — только в тестах)."""
+    return service._resolve(None)  # noqa: SLF001
 
 
 # ---------- загрузка keystore ----------
 
 
 def test_keystore_loads_21_pairs() -> None:
+    """Пул содержит 21 уникальную пару, активная пара присутствует."""
     service = RsaService.from_keystore(KEYSTORE, KEY_ID)
     ids = service.key_ids()
     assert len(ids) == 21
@@ -66,6 +72,7 @@ def test_all_pairs_validate(pair: RsaKeyPair) -> None:
 
 
 def test_active_key_selection() -> None:
+    """Выбор другой активной пары: encrypt возвращает использованный key_id."""
     other = "rsa-2048-02"
     service = RsaService.from_keystore(KEYSTORE, other)
     assert service.active_key_id == other
@@ -74,16 +81,19 @@ def test_active_key_selection() -> None:
 
 
 def test_from_keystore_unknown_active_id_raises() -> None:
+    """Несуществующий активный id — KeystoreError."""
     with pytest.raises(KeystoreError):
         RsaService.from_keystore(KEYSTORE, "rsa-does-not-exist")
 
 
 def test_from_keystore_missing_file_raises(tmp_path: Path) -> None:
+    """Отсутствующий файл пула — KeystoreError."""
     with pytest.raises(KeystoreError):
         RsaService.from_keystore(tmp_path / "absent.jsonl", KEY_ID)
 
 
 def test_from_keystore_broken_json_raises(tmp_path: Path) -> None:
+    """Битый JSON в пуле — KeystoreError."""
     bad = tmp_path / "bad.jsonl"
     bad.write_text("{not json}\n", encoding="utf-8")
     with pytest.raises(KeystoreError):
@@ -94,6 +104,7 @@ def test_from_keystore_broken_json_raises(tmp_path: Path) -> None:
 
 
 def test_roundtrip_short(service: RsaService) -> None:
+    """Короткое сообщение: один блок длиной k, дешифрование совпадает."""
     message = "Привет, Cryptography App!".encode()
     ciphertext, key_id = service.encrypt(message)
     assert key_id == KEY_ID
@@ -103,14 +114,14 @@ def test_roundtrip_short(service: RsaService) -> None:
 
 
 def test_roundtrip_empty(service: RsaService) -> None:
+    """Пустое сообщение шифруется в один блок и восстанавливается."""
     ciphertext, key_id = service.encrypt(b"")
     assert service.decrypt(ciphertext, key_id) == b""
 
 
 def test_roundtrip_multiblock(service: RsaService) -> None:
-    """>3900 байт при 2048-битном модуле (блок 126) даёт много блоков;
-    дополнительно — 3966+ байт через синтетическую пару без проверки n=pq."""
-    message = bytes(range(256)) * 16 + b"tail"  # ~4100 байт
+    """>126 байт при 2048-битном модуле даёт много блоков; плюс формула 32768."""
+    message = bytes(range(256)) * 16 + b"tail"  # 4100 байт
     ciphertext, key_id = service.encrypt(message)
     max_block = service.max_block_size()
     assert max_block == 256 - OAEP_OVERHEAD_BYTES == 126
@@ -118,7 +129,7 @@ def test_roundtrip_multiblock(service: RsaService) -> None:
     assert len(ciphertext) // 256 == -(-len(message) // max_block)
     assert service.decrypt(ciphertext, key_id) == message
 
-    # Максимальный блок для 32768 бит: k=4096, hlen=64 → 4096-130 = 3966
+    # Максимальный блок для 32768 бит: k=4096, hlen=64 → 4096-130 = 3966.
     synth = RsaKeyPair(
         key_id="synthetic-32768",
         n=(1 << 32768) - 1,
@@ -135,11 +146,11 @@ def test_roundtrip_multiblock(service: RsaService) -> None:
 
 
 def test_max_block_boundary(service: RsaService) -> None:
+    """Граница блока: max_block проходит, max_block+1 в OAEP не помещается."""
     max_block = service.max_block_size()
     ok, key_id = service.encrypt(b"x" * max_block)
     assert service.decrypt(ok, key_id) == b"x" * max_block
     too_long = b"x" * (max_block + 1)
-    # one-shot шифрование разобьёт на 2 блока — проверим прямую границу OAEP
     with pytest.raises(CryptoError):
         oaep_encode(too_long, 256, _sha512)
 
@@ -164,6 +175,7 @@ def test_crt_matches_full_pow(service: RsaService) -> None:
 
 
 def _crypto_private(pair: RsaKeyPair) -> rsa.RSAPrivateKey:
+    """Собрать ключ cryptography из компонентов нашей пары."""
     numbers = RSAPrivateNumbers(
         p=pair.p,
         q=pair.q,
@@ -177,6 +189,7 @@ def _crypto_private(pair: RsaKeyPair) -> rsa.RSAPrivateKey:
 
 
 def _oaep() -> padding.OAEP:
+    """OAEP(SHA-512, MGF1-SHA-512) — эталон для кросс-проверки."""
     return padding.OAEP(
         mgf=padding.MGF1(algorithm=hashes.SHA512()),
         algorithm=hashes.SHA512(),
@@ -185,6 +198,7 @@ def _oaep() -> padding.OAEP:
 
 
 def test_crosscheck_we_encrypt_crypto_decrypts(service: RsaService, pair: RsaKeyPair) -> None:
+    """Наш OAEP-Стрибог-лейаут с SHA-512 читается библиотекой cryptography."""
     message = b"our OAEP -> cryptography OAEP(SHA512)"
     ciphertext, _ = service.encrypt(message)
     recovered = _crypto_private(pair).decrypt(ciphertext, _oaep())
@@ -192,7 +206,7 @@ def test_crosscheck_we_encrypt_crypto_decrypts(service: RsaService, pair: RsaKey
 
 
 def test_crosscheck_crypto_encrypt_we_decrypt(service: RsaService, pair: RsaKeyPair) -> None:
-    """cryptography шифрует блоки (<=190) — наш сервис их расшифровывает."""
+    """cryptography шифрует блоки (<=126 байт) — наш сервис их расшифровывает."""
     max_block = service.max_block_size()  # 126 байт для 2048 бит / SHA-512
     assert max_block == 126
     messages = [b"cryptography OAEP(SHA512) -> our OAEP", b"Z" * max_block, b""]
@@ -203,6 +217,7 @@ def test_crosscheck_crypto_encrypt_we_decrypt(service: RsaService, pair: RsaKeyP
 
 
 def test_oaep_encode_decode_roundtrip() -> None:
+    """Прямой round-trip EME-OAEP без RSA: длина k, ведущий нулевой байт."""
     em = oaep_encode(b"block", 256, _sha512)
     assert len(em) == 256 and em[0] == 0
     assert oaep_decode(em, 256, _sha512) == b"block"
@@ -212,12 +227,14 @@ def test_oaep_encode_decode_roundtrip() -> None:
 
 
 def test_decrypt_unknown_key_id(service: RsaService) -> None:
+    """Неизвестный key_id при дешифровании — KeystoreError."""
     ciphertext, _ = service.encrypt(b"data")
     with pytest.raises(KeystoreError):
         service.decrypt(ciphertext, "rsa-nonexistent")
 
 
 def test_decrypt_corrupted_ciphertext(service: RsaService) -> None:
+    """Порча байта шифртекста — CryptoError (OAEP не проходит)."""
     ciphertext, key_id = service.encrypt(b"important secret")
     corrupted = bytearray(ciphertext)
     corrupted[10] ^= 0xFF
@@ -226,6 +243,7 @@ def test_decrypt_corrupted_ciphertext(service: RsaService) -> None:
 
 
 def test_decrypt_wrong_length(service: RsaService) -> None:
+    """Длина шифртекста не кратна k (или пуста) — CryptoError."""
     with pytest.raises(CryptoError):
         service.decrypt(b"short")
     with pytest.raises(CryptoError):
@@ -233,12 +251,14 @@ def test_decrypt_wrong_length(service: RsaService) -> None:
 
 
 def test_decrypt_ciphertext_outside_zn(service: RsaService, pair: RsaKeyPair) -> None:
-    bad = pair.n.to_bytes(256, "big")  # c == n ⇒ c ∉ Z_n
+    """c == n ⇒ c ∉ Z_n — CryptoError."""
+    bad = pair.n.to_bytes(256, "big")
     with pytest.raises(CryptoError):
         service.decrypt(bad)
 
 
 def test_decrypt_with_wrong_key_fails(service: RsaService) -> None:
+    """Дешифрование другой парой пула — CryptoError."""
     ciphertext, _ = service.encrypt(b"only for key 01", "rsa-2048-01")
     with pytest.raises(CryptoError):
         service.decrypt(ciphertext, "rsa-2048-02")

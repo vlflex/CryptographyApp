@@ -2,17 +2,22 @@
 
 Храним в БД только шифртекст + параметры дешифрования (IV, key_id, MAC) и
 хэш Стрибог-512 открытого текста — открытый текст в БД отсутствует (FR-D1).
-RSA/ЭЦП-сервисы предоставляет Агент 1; если модулей ещё нет, алгоритм RSA
-вежливо отключается (CryptoError), а ЭЦП в PDF заменяется предупреждением.
+
+Криптоядро (RSA/ЭЦП) подключается мягко: если модули недоступны, алгоритм
+RSA отключается с понятной CryptoError, остальной функционал работает.
+CPU-ёмкие операции выполняются в threadpool, чтобы не блокировать event loop
+(RSA-32768 с CRT — единицы секунд на блок).
 """
 
 from __future__ import annotations
 
 import logging
 import uuid
+from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import Settings
 from app.core.constants import (
@@ -23,48 +28,68 @@ from app.core.constants import (
     RANK_ADMIN,
 )
 from app.crypto.errors import CryptoError
-from app.crypto.interfaces import load_crypto_services
 from app.crypto.kuznechik_service import KuznechikService
 from app.crypto.streebog_service import hash_streebog512
 from app.models.audit_log import AuditLog
 from app.models.record import Record
 from app.models.user import User
 
+if TYPE_CHECKING:
+    from app.crypto.rsa_service import RsaService
+    from app.crypto.signature_service import SignatureService
+
 logger = logging.getLogger("app.encryption")
 
 GUEST_MAX_BYTES = 1000
+MAX_HISTORY_LIMIT = 200
+
+
+def load_crypto_services() -> tuple[type[RsaService] | None, type[SignatureService] | None]:
+    """Вернуть классы RSA/ЭЦП либо None, если модули криптоядра недоступны.
+
+    Returns:
+        Кортеж (класс RsaService или None, класс SignatureService или None).
+    """
+    rsa_cls: type[RsaService] | None = None
+    sig_cls: type[SignatureService] | None = None
+    try:
+        from app.crypto.rsa_service import RsaService as _RsaService
+
+        rsa_cls = _RsaService
+    except ImportError:  # pragma: no cover - зависит от готовности криптоядра
+        logger.warning("app/crypto/rsa_service.py недоступен: алгоритм RSA отключён")
+    try:
+        from app.crypto.signature_service import SignatureService as _SignatureService
+
+        sig_cls = _SignatureService
+    except ImportError:  # pragma: no cover
+        logger.warning("app/crypto/signature_service.py недоступен: ЭЦП отключена")
+    return rsa_cls, sig_cls
 
 
 class EncryptionService:
     """Операции шифрования/дешифрования и выборки истории для пользователя."""
 
     def __init__(self, session: AsyncSession, settings: Settings) -> None:
+        """Принять сессию БД и настройки; определить доступные криптосервисы."""
         self._session = session
         self._settings = settings
-        rsa_cls, sig_cls = load_crypto_services()
-        self._rsa_cls = rsa_cls
-        self._sig_cls = sig_cls
+        self._rsa_cls, self._sig_cls = load_crypto_services()
 
     # ------------------------------------------------------------------ ключи
 
     def _kuznechik(self, key_id: str | None) -> tuple[KuznechikService, str]:
+        """Сервис Кузнечика из пула и фактически использованный key_id."""
         kid = key_id or self._settings.active_kuznechik_key_id
-        svc = KuznechikService.from_pool(
-            self._settings.kuznechik_pool_path, kid
-        )
+        svc = KuznechikService.from_pool(self._settings.kuznechik_pool_path, kid)
         return svc, kid
 
-    def _rsa(self, key_id: str | None) -> tuple[object, str]:
+    def _rsa(self, key_id: str | None) -> tuple[RsaService, str]:
+        """Сервис RSA из JSONL-пула через фабрику from_keystore."""
         if self._rsa_cls is None:
-            raise CryptoError(
-                "RSA-сервис недоступен (app/crypto/rsa_service.py не загружен)"
-            )
+            raise CryptoError("RSA-сервис недоступен (app/crypto/rsa_service.py не загружен)")
         kid = key_id or self._settings.active_rsa_key_id
-        try:
-            svc = self._rsa_cls(self._settings.rsa_keystore_path)
-        except TypeError:
-            # Допускаем конструктор без аргументов (сам читает keystore).
-            svc = self._rsa_cls()  # type: ignore[call-arg]
+        svc = self._rsa_cls.from_keystore(self._settings.rsa_keystore_path, kid)
         return svc, kid
 
     # -------------------------------------------------------------- шифрование
@@ -80,10 +105,9 @@ class EncryptionService:
     ) -> Record:
         """Зашифровать сообщение и сохранить запись (только шифртекст)."""
         data = message.encode("utf-8")
-        record = await self._encrypt_bytes(
+        return await self._encrypt_bytes(
             user_id, data, algorithm, key_id, original_name=original_name
         )
-        return record
 
     async def encrypt_file(
         self,
@@ -96,9 +120,7 @@ class EncryptionService:
         """Зашифровать содержимое загруженного файла (лимит по размеру)."""
         max_bytes = self._settings.max_upload_size_mb * 1024 * 1024
         if len(content) > max_bytes:
-            raise CryptoError(
-                f"файл превышает лимит {self._settings.max_upload_size_mb} МБ"
-            )
+            raise CryptoError(f"файл превышает лимит {self._settings.max_upload_size_mb} МБ")
         if not content:
             raise CryptoError("пустой файл")
         return await self._encrypt_bytes(
@@ -114,15 +136,18 @@ class EncryptionService:
         *,
         original_name: str | None = None,
     ) -> Record:
+        """Общий путь шифрования: выбор алгоритма, запись в БД, аудит."""
+        iv_str: str | None = None
+        mac: bytes | None = None
+
         if algorithm == ALGORITHM_KUZNECHIK:
-            svc, kid = self._kuznechik(key_id)
-            ciphertext, iv, mac = svc.encrypt(data)
+            kuz, kid = self._kuznechik(key_id)
+            ciphertext, iv, mac_value = await run_in_threadpool(kuz.encrypt, data)
             iv_str = iv.hex()
+            mac = mac_value
         elif algorithm == ALGORITHM_RSA:
-            svc, kid = self._rsa(key_id)
-            ciphertext = bytes(svc.encrypt(data, kid))  # type: ignore[attr-defined]
-            mac = b""
-            iv_str = ""
+            rsa, kid = self._rsa(key_id)
+            ciphertext, kid = await run_in_threadpool(rsa.encrypt, data, kid)
         else:
             raise CryptoError(f"неизвестный алгоритм: {algorithm}")
 
@@ -130,9 +155,9 @@ class EncryptionService:
             user_id=user_id,
             algorithm=algorithm,
             key_id=kid,
-            iv=iv_str or None,
+            iv=iv_str,
             ciphertext=ciphertext,
-            mac=mac or None,
+            mac=mac,
             plaintext_hash=hash_streebog512(data).hex(),
             original_name=original_name,
             size_bytes=len(data),
@@ -142,7 +167,7 @@ class EncryptionService:
             AuditLog(
                 user_id=user_id,
                 action=AUDIT_ENCRYPT,
-                details={"algorithm": algorithm, "size": len(data)},
+                details={"algorithm": algorithm, "size": len(data), "key_id": kid},
             )
         )
         await self._session.commit()
@@ -151,25 +176,27 @@ class EncryptionService:
         return record
 
     def encrypt_guest(self, data: bytes, algorithm: str) -> str:
-        """Гостевой демо-режим: шифрование без сохранения в БД (FR-AD1)."""
+        """Гостевой демо-режим: шифрование без сохранения в БД (FR-A1).
+
+        Синхронный метод (CPU-bound): вызывающий роутер объявляется ``def``,
+        либо оборачивает вызов в run_in_threadpool.
+        """
         if len(data) > GUEST_MAX_BYTES:
             raise CryptoError(f"гостевой лимит: {GUEST_MAX_BYTES} байт")
         if algorithm == ALGORITHM_KUZNECHIK:
-            svc, _ = self._kuznechik(None)
-            ciphertext, _, _ = svc.encrypt(data)
+            kuz, _ = self._kuznechik(None)
+            ciphertext, _, _ = kuz.encrypt(data)
         elif algorithm == ALGORITHM_RSA:
-            svc, kid = self._rsa(None)
-            ciphertext = bytes(svc.encrypt(data, kid))  # type: ignore[attr-defined]
+            rsa, kid = self._rsa(None)
+            ciphertext, _ = rsa.encrypt(data, kid)
         else:
             raise CryptoError(f"неизвестный алгоритм: {algorithm}")
         return ciphertext.hex()
 
     # ------------------------------------------------------------ дешифрование
 
-    async def get_record(
-        self, user: User, record_id: uuid.UUID
-    ) -> Record:
-        """Найти запись; владелец или админ (FR-U2, FR-AD1)."""
+    async def get_record(self, user: User, record_id: uuid.UUID) -> Record:
+        """Найти запись; доступ только владельцу или админу (FR-U2, FR-AD1)."""
         record = await self._session.get(Record, record_id)
         if record is None:
             raise CryptoError("запись не найдена")
@@ -178,18 +205,18 @@ class EncryptionService:
         return record
 
     async def decrypt_record(self, user: User, record_id: uuid.UUID) -> bytes:
-        """Проверить целостность (MAC) и вернуть открытый текст (FR-U3)."""
+        """Проверить целостность (MAC для Кузнечика) и вернуть открытый текст."""
         record = await self.get_record(user, record_id)
         if record.algorithm == ALGORITHM_KUZNECHIK:
             if record.iv is None or record.mac is None:
                 raise CryptoError("запись повреждена: нет IV/MAC")
-            svc, _ = self._kuznechik(record.key_id)
-            plaintext = svc.decrypt(
-                record.ciphertext, bytes.fromhex(record.iv), record.mac
+            kuz, _ = self._kuznechik(record.key_id)
+            plaintext = await run_in_threadpool(
+                kuz.decrypt, record.ciphertext, bytes.fromhex(record.iv), record.mac
             )
         elif record.algorithm == ALGORITHM_RSA:
-            svc, _ = self._rsa(record.key_id)
-            plaintext = bytes(svc.decrypt(record.ciphertext, record.key_id))  # type: ignore[attr-defined]
+            rsa, _ = self._rsa(record.key_id)
+            plaintext = await run_in_threadpool(rsa.decrypt, record.ciphertext)
         else:
             raise CryptoError(f"неизвестный алгоритм: {record.algorithm}")
 
@@ -208,13 +235,13 @@ class EncryptionService:
     async def get_user_records(
         self, user_id: uuid.UUID, skip: int = 0, limit: int = 50
     ) -> list[Record]:
-        """Записи пользователя, новые сверху (FR-U2)."""
+        """Записи пользователя, новые сверху (FR-U3)."""
         stmt = (
             select(Record)
             .where(Record.user_id == user_id)
             .order_by(Record.created_at.desc())
             .offset(skip)
-            .limit(min(limit, 200))
+            .limit(min(limit, MAX_HISTORY_LIMIT))
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
@@ -229,7 +256,7 @@ class EncryptionService:
             select(Record)
             .order_by(Record.created_at.desc())
             .offset(skip)
-            .limit(min(limit, 200))
+            .limit(min(limit, MAX_HISTORY_LIMIT))
         )
         result = await self._session.execute(stmt)
         return list(result.scalars().all())
