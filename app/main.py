@@ -16,9 +16,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import build_engine, build_session_factory
 from app.core.exceptions import register_exception_handlers
 from app.core.logging_setup import setup_logging
-from app.crypto.rsa_service import RsaService
-from app.crypto.signature_service import SignatureService
-from app.routers import auth, guest, health, records, ui
+from app.routers import guest, health, records, ui, auth
 from app.services.mail_service import get_mail_backend
 
 logger = logging.getLogger("app")
@@ -39,27 +37,32 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         "Пул соединений PostgreSQL создан, mail-бэкенд: %s", settings.mail_backend
     )
 
-    # Крипто-сервисы: пул RSA (OAEP-Стрибог) и ключ ЭЦП ГОСТ 34.10-2018.
+    # Крипто-сервисы: пул RSA (OAEP-Стрибог) и ключ ЭЦП ГОСТ 34.10-2018
+    from app.crypto.rsa_service import RsaService
+    from app.crypto.signature_service import SignatureService
+
     app.state.rsa_service = RsaService.from_keystore(
-        settings.rsa_keystore_path, settings.active_rsa_key_id
+        settings.rsa_keystore_path,
+        settings.active_rsa_key_id,
     )
     logger.info(
         "RSA: загружено %d пар, активна %s",
         len(app.state.rsa_service.key_ids()),
         app.state.rsa_service.active_key_id,
     )
-    app.state.signature_service = SignatureService.load_or_create(settings.signature_key_path)
+    app.state.signature_service = SignatureService.load_or_create(
+        settings.signature_key_path
+    )
     logger.info("ЭЦП ГОСТ 34.10-2018: ключ %s готов", settings.signature_key_path)
 
-    try:
-        yield
-    finally:
-        await engine.dispose()
-        logger.info("Пул соединений закрыт, приложение остановлено")
+    yield
+
+    await engine.dispose()
+    logger.info("Пул соединений закрыт, приложение остановлено")
 
 
 def create_app() -> FastAPI:
-    """Собрать приложение: настройки, lifespan, роутеры, обработчики ошибок."""
+    """Собрать приложение: настройки, lifespan, роутеры."""
     settings = get_settings()
     app = FastAPI(
         title=settings.app_name,
@@ -70,12 +73,14 @@ def create_app() -> FastAPI:
     )
     app.state.settings = settings
     app.include_router(health.router)
-    app.include_router(auth.router)
     app.include_router(records.router)
     app.include_router(records.admin_router)
     app.include_router(guest.router)
     app.include_router(ui.router)
+    app.include_router(auth.router)
     register_exception_handlers(app)
+
+
     return app
 
 

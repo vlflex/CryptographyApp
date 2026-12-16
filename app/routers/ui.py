@@ -61,7 +61,7 @@ def _ctx(request: Request, user: User | None, **extra: object) -> dict:
 @router.get("/", response_class=HTMLResponse)
 async def page_index(request: Request, user: UiUserDep) -> HTMLResponse:
     """Главная: вход/регистрация (форма auth — интеграция с Agent 2)."""
-    return templates.TemplateResponse(request, "index.html", _ctx(request, user))
+    return templates.TemplateResponse("index.html", _ctx(request, user))
 
 
 @router.get("/dashboard", response_class=HTMLResponse)
