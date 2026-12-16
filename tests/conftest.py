@@ -1,49 +1,46 @@
-"""Общие фикстуры тестов: SQLite in-memory, тестовый keystore, mail-заглушка.
-
+"""Общие фикстуры для тестов.
 PostgreSQL в тестовой среде может отсутствовать, поэтому используется
-in-memory SQLite: JSONB отображается на TEXT через компилятор-хук.
-Криптохранилища создаются во временном каталоге — боевой keystore не трогается.
+in-memory SQLite: JSONB отображается на TEXT через компилятор-хук, UUID и
+DateTime с SQLAlchemy 2.0 работают нативно. Mail-бэкенд подменяется
+RecordingMailBackend — тесты читают коды из памяти, не трогая SMTP/логи.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import secrets
+import uuid
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
 
-# Обязательные переменные задаются ДО импорта app.main: на импорте модуля
-# выполняется create_app() → get_settings(), которому нужны пароли и JWT-ключ.
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import JSON, TypeDecorator
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.pool import StaticPool
+
+from app.core.config import Settings
+from app.main import create_app
+from app.models.base import Base
+
+
+# Обязательные переменные окружения задаются ДО импорта app.core.config:
+# Settings требует POSTGRES_PASSWORD/JWT_SECRET_KEY даже в тестах.
 os.environ.setdefault(
     "JWT_SECRET_KEY", "kz9Qh2Tv7Lm4Xs8Rd1Fn6Jp0Yw3Bc5Gt7Ne2Ma9Uq4Ih6Ks8Lz1Xc3Vb5Nm7Qr0T"
 )
 os.environ.setdefault("POSTGRES_PASSWORD", "test")
 os.environ.setdefault("BOOTSTRAP_POSTGRES_PASSWORD", "test")
 os.environ.setdefault("MAIL_BACKEND", "console")
-
-import json  # noqa: E402
-import secrets  # noqa: E402
-import shutil  # noqa: E402
-import uuid  # noqa: E402
-from collections.abc import AsyncIterator  # noqa: E402
-from pathlib import Path  # noqa: E402
-from typing import Any  # noqa: E402
-
-import pytest  # noqa: E402
-import pytest_asyncio  # noqa: E402
-from httpx import ASGITransport, AsyncClient  # noqa: E402
-from sqlalchemy import JSON, TypeDecorator  # noqa: E402
-from sqlalchemy.dialects.postgresql import JSONB  # noqa: E402
-from sqlalchemy.ext.asyncio import (  # noqa: E402
-    AsyncSession,
-    async_sessionmaker,
-    create_async_engine,
-)
-from sqlalchemy.ext.compiler import compiles  # noqa: E402
-from sqlalchemy.pool import StaticPool  # noqa: E402
-
-from app.core.config import Settings  # noqa: E402
-from app.main import create_app  # noqa: E402
-from app.models.base import Base  # noqa: E402
-
-REPO_RSA_KEYSTORE = Path("keystore/rsa_keys.jsonl")
 
 
 @compiles(JSONB, "sqlite")
@@ -53,7 +50,7 @@ def _jsonb_sqlite(type_: JSONB, compiler: object, **kw: object) -> str:
 
 
 class CompatJSON(TypeDecorator):
-    """Замена PostgreSQL-специфичного JSONB на переносимый JSON в тестах."""
+    """В тестах SQLite заменяем PostgreSQL-специфичные типы на JSON."""
 
     impl = JSON
     cache_ok = True
@@ -65,10 +62,11 @@ def json_dumps(value: object) -> str:
 
 
 def _patch_jsonb_for_sqlite() -> None:
-    """Подменить тип колонки details в AuditLog на переносимый JSON."""
+    """Патчим тип колонки details в AuditLog для SQLite."""
     from app.models.audit_log import AuditLog
 
-    AuditLog.__table__.c["details"].type = CompatJSON()
+    col = AuditLog.__table__.c["details"]
+    col.type = CompatJSON()
 
 
 class RecordingMailBackend:
@@ -84,45 +82,27 @@ class RecordingMailBackend:
 
     def last_code(self, purpose: str) -> str:
         """Последний отправленный код заданного назначения."""
-        for _email, code, sent_purpose in reversed(self.sent):
-            if sent_purpose == purpose:
+        for _email, code, p in reversed(self.sent):
+            if p == purpose:
                 return code
         raise AssertionError(f"Код purpose={purpose} не отправлялся")
 
 
-def _write_rsa_keystore(target: Path) -> None:
-    """Подготовить RSA-пул для тестов: копия dev-пула либо генерация 2 пар.
-
-    Быстрый путь — скопировать уже существующий dev-keystore (21 пара 2048 бит).
-    Если его нет (свежий клон), генерируем 2 пары штатным генератором проекта.
-    """
-    if REPO_RSA_KEYSTORE.exists():
-        shutil.copyfile(REPO_RSA_KEYSTORE, target)
-        return
-    from scripts.generate_keys import gen_pair
-
-    with target.open("w", encoding="utf-8") as handle:
-        for index in (1, 2):
-            handle.write(json.dumps(gen_pair(2048, index)) + "\n")
-
-
 @pytest.fixture(scope="session")
 def keystore_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Временные криптохранилища: пул Кузнечика и пул RSA-пар."""
+    """Пулы ключей во временной директории (Кузнечик — 2 ключа)."""
     root = tmp_path_factory.mktemp("keystore")
     pool = {
         "enc": {"K01": secrets.token_hex(32), "K02": secrets.token_hex(32)},
         "mac": {"K01": secrets.token_hex(32), "K02": secrets.token_hex(32)},
-        "active": "K01",
     }
     (root / "kuznechik_pool.json").write_text(json.dumps(pool), encoding="utf-8")
-    _write_rsa_keystore(root / "rsa_keys.jsonl")
     return root
 
 
-@pytest.fixture
+@pytest.fixture()
 def settings(keystore_dir: Path) -> Settings:
-    """Настройки тестового прогона: быстрый PBKDF2, пути keystore в tmp."""
+    """Настройки для тестов: секреты-заглушки, пути в tmp, быстрый PBKDF2."""
     return Settings(
         jwt_secret_key="kz9Qh2Tv7Lm4Xs8Rd1Fn6Jp0Yw3Bc5Gt7Ne2Ma9Uq4Ih6Ks8Lz1Xc3Vb5Nm7Qr0T",
         postgres_password="test",
@@ -138,13 +118,12 @@ def settings(keystore_dir: Path) -> Settings:
         rsa_keystore_path=keystore_dir / "rsa_keys.jsonl",
         signature_key_path=keystore_dir / "signature_key.json",
         active_kuznechik_key_id="K01",
-        active_rsa_key_id="rsa-2048-01",
         max_upload_size_mb=2,
     )
 
 
 @pytest.fixture
-async def engine() -> AsyncIterator[Any]:
+async def engine():
     """In-memory SQLite: одна общая база на фикстуру (StaticPool)."""
     eng = create_async_engine(
         "sqlite+aiosqlite:///:memory:",
@@ -152,7 +131,7 @@ async def engine() -> AsyncIterator[Any]:
         json_serializer=json_dumps,
         json_deserializer=json.loads,
     )
-    import app.models  # noqa: F401 — регистрация всех таблиц в Base.metadata
+    import app.models  # noqa: F401  регистрация всех таблиц в Base.metadata
 
     async with eng.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -161,25 +140,21 @@ async def engine() -> AsyncIterator[Any]:
 
 
 @pytest.fixture
-async def session_factory(engine: Any) -> async_sessionmaker[AsyncSession]:
+async def session_factory(engine):
     """Фабрика асинхронных сессий поверх тестового движка."""
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
-@pytest_asyncio.fixture
-async def session(
-    session_factory: async_sessionmaker[AsyncSession],
-) -> AsyncIterator[AsyncSession]:
-    """Сессия для юнит-тестов сервисов и репозиториев."""
+@pytest_asyncio.fixture()
+async def session(session_factory) -> AsyncIterator[AsyncSession]:
+    """In-memory SQLite: таблицы создаются на каждый тест."""
     _patch_jsonb_for_sqlite()
     async with session_factory() as sess:
         yield sess
 
 
 @pytest.fixture
-async def client(
-    session_factory: async_sessionmaker[AsyncSession], settings: Settings
-) -> AsyncIterator[AsyncClient]:
+async def client(session_factory, settings):
     """AsyncClient к приложению; state задан вручную, lifespan не запускается."""
     app = create_app()
     mail = RecordingMailBackend()
@@ -193,7 +168,7 @@ async def client(
 
 
 def make_user(session: AsyncSession, rank: str = "user") -> Any:
-    """Создать объект User (добавление в сессию выполняет вызывающий)."""
+    """Синхронное создание объекта User (добавляет вызывающий)."""
     from app.models.user import User
 
     return User(

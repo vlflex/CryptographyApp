@@ -61,8 +61,3 @@ ignore_missing_imports = true
 asyncio_mode = "auto"
 testpaths = ["tests"]
 addopts = "-q"
-
-[dependency-groups]
-dev = [
-    "aiosqlite>=0.22.1",
-]
