@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Вход — Cryptography App{% endblock %}
+{% block content %}
+<h1>Криптография по ГОСТ: RSA-32768 · Кузнечик · Стрибог · ЭЦП</h1>
+<p class="muted">Курсовой проект по информационной безопасности. 3FA: пароль + e-mail + TOTP.</p>
+
+<div class="grid2">
+  <div class="panel">
+    <h2>Вход</h2>
+    <!-- Обработчик POST /auth/login предоставляет Агент 2 (routers/auth.py). -->
+    <form method="post" action="/auth/login">
+      <input name="login" placeholder="Логин" required>
+      <input name="password" type="password" placeholder="Пароль" required>
+      <button type="submit">Войти → шаг 3FA</button>
+    </form>
+    <p class="muted"><a href="/auth/forgot">Забыли пароль?</a></p>
+  </div>
+
+  <div class="panel">
+    <h2>Регистрация</h2>
+    <!-- Обработчик POST /auth/register предоставляет Агент 2. -->
+    <form method="post" action="/auth/register">
+      <input name="login" placeholder="Логин (a-z0-9_, 3–50)" required>
+      <input name="email" type="email" placeholder="E-mail" required>
+      <input name="password" type="password" placeholder="Пароль (8–64)" required>
+      <select name="rank">
+        <option value="user">Пользователь</option>
+        <option value="guest">Гость (демо)</option>
+      </select>
+      <button type="submit">Зарегистрироваться</button>
+    </form>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Демо без регистрации</h2>
+  <p class="muted">Кузнечик-CTR, до 1000 байт, ничего не сохраняется в БД.</p>
+  <form id="guest-form">
+    <textarea name="message" placeholder="Сообщение для гостевого шифрования"></textarea>
+    <button type="submit">Зашифровать (гость)</button>
+  </form>
+  <div class="mono" id="guest-out"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('guest-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const message = e.target.message.value;
+  const res = await fetch('/guest/encrypt', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({message, algorithm: 'kuznechik'})
+  });
+  const data = await res.json();
+  document.getElementById('guest-out').textContent =
+    data.ciphertext_hex ? ('[' + data.algorithm + '] ' + data.ciphertext_hex)
+                        : (data.detail || 'ошибка');
+});
+</script>
+{% endblock %}
