@@ -1,23 +1,48 @@
 {% extends "base.html" %}
-{% block title %}Настройка 3FA — Cryptography App{% endblock %}
+{% block title %}Настройка входа — Cryptography App{% endblock %}
 {% block content %}
-<h1>Пользователь {{ login }} создан</h1>
-<p class="flash ok">Сохраните данные ниже — они показываются один раз.</p>
+<h1>Настройка двухфакторного входа</h1>
+<p class="muted">Пользователь <b>{{ login }}</b>. Отсканируйте QR-код в приложении-аутентификаторе
+(Google Authenticator, Aegis, 1Password) — ключ вводить вручную не нужно.</p>
+
+<div class="panel" style="text-align:center;">
+  <h2>Шаг 1 · QR-код</h2>
+  {% if qr_data_uri %}
+  <div style="display:inline-block;background:#fff;padding:12px;border-radius:10px;">
+    <img src="{{ qr_data_uri }}" alt="QR-код для аутентификатора" width="240" height="240">
+  </div>
+  <p class="muted">Приложение само добавит запись с именем {{ login }}.</p>
+  {% else %}
+  <p class="flash error">QR-код недоступен — используйте ключ ниже.</p>
+  {% endif %}
+</div>
 
 <div class="panel">
-  <h2>1. TOTP-секрет</h2>
-  <p class="muted">Добавьте ключ в приложение-аутентификатор (Google Authenticator, Aegis, 1Password):</p>
-  <div class="mono">{{ secret }}</div>
-  <p class="muted">Ссылка otpauth:// (можно вставить в приложение вручную):</p>
+  <h2>Шаг 2 · Ключ для ручного ввода (если QR не подходит)</h2>
+  <p class="muted">Тип ключа: <b>По времени (TOTP)</b>. Длина: {{ secret|length }} символов Base32.</p>
+  <div class="mono" style="font-size:16px;letter-spacing:1px;">{{ secret_grouped }}</div>
+  <p class="muted">Без пробелов (для копирования):</p>
+  <pre class="plain">{{ secret }}</pre>
+  <p class="muted">Ссылка otpauth:// (эквивалент QR-кода):</p>
   <pre class="plain">{{ uri }}</pre>
 </div>
 
 <div class="panel">
-  <h2>2. Резервные коды (10 одноразовых)</h2>
-  <p class="muted">Заменяют TOTP-фактор при входе. Каждый действует один раз.</p>
+  <h2>Шаг 3 · Резервные коды</h2>
+  {% if codes %}
+  <p class="flash ok">Сохраните их сейчас — они показываются один раз. Это НЕ ключ
+  аутентификатора: резервный код вводится на странице входа вместо TOTP.</p>
   <pre class="plain">{% for code in codes %}{{ code }}
 {% endfor %}</pre>
+  {% else %}
+  <p class="muted">Резервные коды выдаются при регистрации. Можно выпустить новый набор —
+  предыдущий будет отозван.</p>
+  <form method="post" action="/ui/recovery-codes">
+    <button type="submit">Выпустить новые резервные коды</button>
+  </form>
+  {% endif %}
 </div>
 
 <a class="btn" href="/">Перейти ко входу</a>
+{% if user %}<a class="btn" href="/dashboard">В кабинет</a>{% endif %}
 {% endblock %}

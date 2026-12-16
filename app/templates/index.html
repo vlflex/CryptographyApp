@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Вход — Cryptography App{% endblock %}
 {% block content %}
-<h1>Криптография по ГОСТ: RSA-32768 · Кузнечик · Стрибог · ЭЦП</h1>
-<p class="muted">Курсовой проект по информационной безопасности. 3FA: пароль + e-mail + TOTP.</p>
+<h1>Защищённое хранение сообщений</h1>
+<p class="muted">Шифрование, история операций и экспорт подписанных документов.</p>
 
 <div class="grid2">
   <div class="panel">
@@ -10,7 +10,7 @@
     <form method="post" action="/ui/login">
       <input name="login" placeholder="Логин" required>
       <input name="password" type="password" placeholder="Пароль" required>
-      <button type="submit">Войти → шаг 3FA</button>
+      <button type="submit">Войти</button>
     </form>
     <p class="muted"><a href="/recovery">Забыли пароль?</a></p>
   </div>
@@ -23,21 +23,21 @@
       <input name="password" type="password" placeholder="Пароль (8–64)" required>
       <select name="rank">
         <option value="user">Пользователь</option>
-        <option value="guest">Гость (демо)</option>
+        <option value="guest">Гость</option>
         <option value="admin">Администратор</option>
       </select>
       <button type="submit">Зарегистрироваться</button>
     </form>
-    <p class="muted">После регистрации покажем TOTP-секрет и 10 резервных кодов — сохраните их.</p>
+    <p class="muted">После регистрации откроется QR-код для аутентификатора и резервные коды.</p>
   </div>
 </div>
 
 <div class="panel">
-  <h2>Демо без регистрации</h2>
-  <p class="muted">Кузнечик-CTR, до 1000 байт, ничего не сохраняется в БД.</p>
+  <h2>Быстрое шифрование без входа</h2>
+  <p class="muted">До 1000 байт, результат не сохраняется.</p>
   <form id="guest-form">
-    <textarea name="message" placeholder="Сообщение для гостевого шифрования"></textarea>
-    <button type="submit">Зашифровать (гость)</button>
+    <textarea name="message" placeholder="Введите сообщение"></textarea>
+    <button type="submit">Зашифровать</button>
   </form>
   <div class="mono" id="guest-out"></div>
 </div>
@@ -54,8 +54,7 @@ document.getElementById('guest-form').addEventListener('submit', async (e) => {
   });
   const data = await res.json();
   document.getElementById('guest-out').textContent =
-    data.ciphertext_hex ? ('[' + data.algorithm + '] ' + data.ciphertext_hex)
-                        : (data.detail || 'ошибка');
+    data.ciphertext_hex ? data.ciphertext_hex : (data.detail || 'ошибка');
 });
 </script>
 {% endblock %}

@@ -200,14 +200,14 @@ async def download_signature(
     pdf_bytes, sig_bytes = pdf_svc.generate_record_pdf(record, plaintext, user.login)
     if not sig_bytes:
         raise HTTPException(status.HTTP_409_CONFLICT, "ЭЦП недоступна")
-    tmp = tempfile.NamedTemporaryFile(
+    with tempfile.NamedTemporaryFile(
         prefix=record_filename(record, ""), suffix=".sig", delete=False
-    )
-    tmp.write(sig_bytes)
-    tmp.close()
+    ) as tmp:
+        tmp.write(sig_bytes)
+        signature_path = tmp.name
     logger.info("PDF-артефакт сохранён рядом: %d байт", len(pdf_bytes))
     return FileResponse(
-        path=tmp.name,
+        path=signature_path,
         media_type="application/octet-stream",
         filename=record_filename(record, "sig"),
     )

@@ -39,8 +39,8 @@ MAC64_STD = bytes.fromhex("336f4d296059fbe3")
 MAC128_STD = bytes.fromhex("336f4d296059fbe34ddeb35b37749c67")
 
 POOL_PATH = Path("keystore/kuznechik_pool.json")
-MSG = "одно и то же сообщение".encode("utf-8")
-DATA = "важные данные".encode("utf-8")
+MSG = "одно и то же сообщение".encode()
+DATA = "важные данные".encode()
 
 
 def _service() -> KuznechikService:
@@ -133,8 +133,8 @@ def test_key_length_validated() -> None:
 def test_from_pool_and_active() -> None:
     active = load_pool_active_id(POOL_PATH)
     service = KuznechikService.from_pool(POOL_PATH, active)
-    ct, iv, mac = service.encrypt("проверка пула".encode("utf-8"))
-    assert service.decrypt(ct, iv, mac) == "проверка пула".encode("utf-8")
+    ct, iv, mac = service.encrypt("проверка пула".encode())
+    assert service.decrypt(ct, iv, mac) == "проверка пула".encode()
 
 
 def test_from_pool_missing_key() -> None:

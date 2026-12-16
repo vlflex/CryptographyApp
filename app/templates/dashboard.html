@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Кабинет — Cryptography App{% endblock %}
 {% block content %}
-<h1>Кабинет: шифрование и история</h1>
+<h1>Кабинет</h1>
 
 <div class="grid2">
   <div class="panel">
@@ -9,12 +9,11 @@
     <form method="post" action="/encrypt">
       <textarea name="message" placeholder="Открытый текст" required></textarea>
       <select name="algorithm">
-        <option value="kuznechik">Кузнечик (ГОСТ 34.12/34.13, CTR + имитовставка)</option>
-        <option value="rsa">RSA-32768 (OAEP поверх Стрибог-512)</option>
+        <option value="kuznechik">Кузнечик</option>
+        <option value="rsa">RSA-32768</option>
       </select>
       <button type="submit">Зашифровать</button>
     </form>
-    <p class="muted">В БД сохраняется только шифртекст, IV, MAC и key_id.</p>
   </div>
 
   <div class="panel">
@@ -42,7 +41,7 @@
 {% endif %}
 
 <div class="panel">
-  <h2>История записей</h2>
+  <h2>История</h2>
   {% if records %}
   <table>
     <tr><th>ID</th><th>Алгоритм</th><th>Ключ</th><th>Размер</th>
@@ -66,5 +65,13 @@
   {% else %}
   <p class="muted">Записей пока нет.</p>
   {% endif %}
+</div>
+
+<div class="panel">
+  <h2>Доступ</h2>
+  <a class="btn" href="/enroll">QR-код аутентификатора</a>
+  <form method="post" action="/ui/recovery-codes" style="display:inline;">
+    <button type="submit">Новые резервные коды</button>
+  </form>
 </div>
 {% endblock %}

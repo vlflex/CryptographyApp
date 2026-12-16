@@ -1,8 +1,8 @@
-"""Web-UI (FR-UI1): Jinja2, тёмная тема, без внешних CDN.
+"""Web-UI: Jinja2, тёмная тема, без внешних CDN.
 
 Аутентификация UI — на cookie: ``pending_token`` (этапы 3FA) и ``access_token``
-(после всех трёх факторов). HTML-формы шлют urlencoded на /ui/*, эти обработчики
-вызывают AuthService и делают redirect с flash-сообщением в query-параметре.
+(после всех трёх факторов). HTML-формы шлют urlencoded на /ui/*, обработчики
+вызывают сервисы и делают redirect с flash-сообщением в query-параметре.
 JSON-API /auth/* остаётся отдельным контрактом (тесты, Swagger).
 """
 
@@ -28,6 +28,7 @@ from app.models.user import User
 from app.services.encryption_service import EncryptionService
 from app.services.mail_service import MailSendError
 from app.services.pdf_service import PdfService, record_filename
+from app.services.qr_service import provisioning_qr_data_uri
 
 logger = logging.getLogger("app.ui")
 
@@ -37,6 +38,7 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 ACCESS_COOKIE = "access_token"
 PENDING_COOKIE = "pending_token"
 COOKIE_MAX_AGE = 7 * 24 * 60 * 60
+SECRET_GROUP_SIZE = 4
 
 router = APIRouter(tags=["ui"], include_in_schema=False)
 
@@ -54,6 +56,13 @@ def _error_text(exc: Exception) -> str:
     if isinstance(exc, HTTPException):
         return str(exc.detail)
     return str(exc)
+
+
+def _group_secret(secret: str) -> str:
+    """Разбить Base32-секрет на группы по 4 символа для ручного ввода."""
+    return " ".join(
+        secret[i : i + SECRET_GROUP_SIZE] for i in range(0, len(secret), SECRET_GROUP_SIZE)
+    )
 
 
 async def _ui_user(request: Request, session: SessionDep, settings: SettingsDep) -> User | None:
@@ -104,7 +113,7 @@ def _set_access_cookie(response: RedirectResponse, token: str) -> None:
 
 @router.get("/", response_class=HTMLResponse)
 async def page_index(request: Request, user: UiUserDep) -> Response:
-    """Главная: вход и регистрация (FR-A1, FR-A2)."""
+    """Главная: вход и регистрация."""
     if user is not None:
         return _redirect("/dashboard")
     return _render(request, "index.html", user)
@@ -112,30 +121,47 @@ async def page_index(request: Request, user: UiUserDep) -> Response:
 
 @router.get("/recovery", response_class=HTMLResponse)
 async def page_recovery(request: Request, user: UiUserDep) -> Response:
-    """Форма восстановления пароля (FR-A5)."""
+    """Форма восстановления пароля."""
     return _render(request, "recovery.html", user)
 
 
 @router.get("/3fa", response_class=HTMLResponse)
 async def page_3fa(request: Request, user: UiUserDep, settings: SettingsDep) -> Response:
-    """Страница 3FA: e-mail OTP, затем TOTP либо резервный код (FR-A3)."""
+    """Страница 3FA: e-mail OTP, затем TOTP либо резервный код."""
     pending = request.cookies.get(PENDING_COOKIE, "")
     if not pending:
         return _redirect("/", "error", "Сначала введите логин и пароль")
-    factors: list[str] = []
     try:
         payload = decode_token(pending, settings, expected_scope="pending_3fa")
-        factors = list(payload.get("amr", []))
     except TokenError:
         return _redirect("/", "error", "Сессия входа истекла, войдите заново")
-    return _render(request, "3fa.html", user, factors=factors)
+    return _render(request, "3fa.html", user, factors=list(payload.get("amr", [])))
+
+
+@router.get("/enroll", response_class=HTMLResponse)
+async def page_enroll(request: Request, user: UiUserDep, svc: AuthServiceDep) -> Response:
+    """Повторный показ TOTP-секрета и QR-кода для вошедшего пользователя."""
+    if user is None:
+        return _redirect("/", "error", "Требуется вход")
+    secret, uri = await svc.get_totp_enrollment(user.id)
+    return _render(
+        request,
+        "enroll.html",
+        user,
+        login=user.login,
+        secret=secret,
+        secret_grouped=_group_secret(secret),
+        uri=uri,
+        qr_data_uri=provisioning_qr_data_uri(uri),
+        codes=[],
+    )
 
 
 @router.get("/dashboard", response_class=HTMLResponse)
 async def page_dashboard(
     request: Request, user: UiUserDep, session: SessionDep, settings: SettingsDep
 ) -> Response:
-    """Кабинет: форма шифрования + история записей (FR-U1, FR-U3)."""
+    """Кабинет: форма шифрования + история записей."""
     if user is None:
         return _redirect("/", "error", "Требуется вход")
     svc = EncryptionService(session, settings)
@@ -153,7 +179,7 @@ async def page_dashboard(
 async def page_admin(
     request: Request, user: UiUserDep, session: SessionDep, settings: SettingsDep
 ) -> Response:
-    """Админ-панель: записи всех пользователей (FR-AD1)."""
+    """Панель администратора: записи всех пользователей."""
     if user is None:
         return _redirect("/", "error", "Требуется вход")
     if user.rank != RANK_ADMIN:
@@ -168,7 +194,7 @@ async def page_admin(
 
 @router.get("/verify", response_class=HTMLResponse)
 async def page_verify(request: Request, user: UiUserDep) -> Response:
-    """Проверка ЭЦП: загрузка PDF + .sig (FR-U5, задача D.5)."""
+    """Проверка ЭЦП: загрузка PDF + .sig."""
     return _render(request, "verify.html", user)
 
 
@@ -193,7 +219,7 @@ async def ui_register(
     password: str = Form(...),
     rank: str = Form("user"),
 ) -> Response:
-    """Регистрация → страница enroll: TOTP-секрет, otpauth URI, коды (FR-A1/A6)."""
+    """Регистрация → страница настройки TOTP: QR-код, секрет, резервные коды."""
     try:
         account = await svc.register(login, email, password, rank)
         secret, uri = await svc.get_totp_enrollment(account.id)
@@ -201,7 +227,37 @@ async def ui_register(
     except (HTTPException, MailSendError) as exc:
         return _redirect("/", "error", _error_text(exc))
     return _render(
-        request, "enroll.html", None, login=account.login, secret=secret, uri=uri, codes=codes
+        request,
+        "enroll.html",
+        None,
+        login=account.login,
+        secret=secret,
+        secret_grouped=_group_secret(secret),
+        uri=uri,
+        qr_data_uri=provisioning_qr_data_uri(uri),
+        codes=codes,
+    )
+
+
+@router.post("/ui/recovery-codes", response_class=HTMLResponse)
+async def ui_recovery_codes(
+    request: Request, user: UiUserDep, svc: AuthServiceDep
+) -> Response:
+    """Выпустить новый набор резервных кодов (старые отзываются)."""
+    if user is None:
+        return _redirect("/", "error", "Требуется вход")
+    secret, uri = await svc.get_totp_enrollment(user.id)
+    codes = await svc.generate_recovery_codes(user.id)
+    return _render(
+        request,
+        "enroll.html",
+        user,
+        login=user.login,
+        secret=secret,
+        secret_grouped=_group_secret(secret),
+        uri=uri,
+        qr_data_uri=provisioning_qr_data_uri(uri),
+        codes=codes,
     )
 
 
@@ -209,7 +265,7 @@ async def ui_register(
 async def ui_login(
     svc: AuthServiceDep, login: str = Form(...), password: str = Form(...)
 ) -> RedirectResponse:
-    """Шаг 1 из 3: пароль → pending-cookie + письмо с OTP (FR-A3, FR-A4)."""
+    """Шаг 1 из 3: пароль → pending-cookie + письмо с OTP."""
     try:
         pending = await svc.login(login, password)
     except (HTTPException, MailSendError) as exc:
@@ -222,9 +278,7 @@ async def ui_login(
 
 
 @router.post("/ui/otp")
-async def ui_otp(
-    request: Request, svc: AuthServiceDep, code: str = Form(...)
-) -> RedirectResponse:
+async def ui_otp(request: Request, svc: AuthServiceDep, code: str = Form(...)) -> RedirectResponse:
     """Шаг 2 из 3: код из письма → обновлённый pending-cookie."""
     pending_token = request.cookies.get(PENDING_COOKIE, "")
     if not pending_token:
@@ -252,7 +306,7 @@ async def ui_totp(
         tokens = await svc.verify_totp(pending_token, totp_code)
     except HTTPException as exc:
         return _redirect("/3fa", "error", _error_text(exc))
-    response = _redirect("/dashboard", "ok", "Вход выполнен: 3 фактора пройдены")
+    response = _redirect("/dashboard", "ok", "Вход выполнен: три фактора пройдены")
     _set_access_cookie(response, tokens.access_token)
     return response
 
@@ -261,7 +315,7 @@ async def ui_totp(
 async def ui_recovery_code(
     request: Request, svc: AuthServiceDep, code: str = Form(...)
 ) -> RedirectResponse:
-    """Резервный одноразовый код вместо TOTP (FR-A6)."""
+    """Резервный одноразовый код вместо TOTP."""
     pending_token = request.cookies.get(PENDING_COOKIE, "")
     if not pending_token:
         return _redirect("/", "error", "Сессия входа не найдена")
@@ -275,10 +329,8 @@ async def ui_recovery_code(
 
 
 @router.post("/ui/recovery-request")
-async def ui_recovery_request(
-    svc: AuthServiceDep, login: str = Form(...)
-) -> RedirectResponse:
-    """Запрос кода сброса пароля на почту (FR-A5)."""
+async def ui_recovery_request(svc: AuthServiceDep, login: str = Form(...)) -> RedirectResponse:
+    """Запрос кода сброса пароля на почту."""
     try:
         await svc.request_password_reset(login)
     except (HTTPException, MailSendError) as exc:
@@ -293,7 +345,7 @@ async def ui_recovery_reset(
     code: str = Form(...),
     new_password: str = Form(...),
 ) -> RedirectResponse:
-    """Сброс пароля по коду; все прежние сессии инвалидируются (FR-A5)."""
+    """Сброс пароля по коду; все прежние сессии инвалидируются."""
     try:
         await svc.reset_password(login, code, new_password)
     except HTTPException as exc:
@@ -315,7 +367,7 @@ async def ui_encrypt(
     message: str = Form(...),
     algorithm: str = Form("kuznechik"),
 ) -> RedirectResponse:
-    """Шифрование текста из формы кабинета (FR-U1, FR-D1)."""
+    """Шифрование текста из формы кабинета."""
     if user is None:
         return _redirect("/", "error", "Требуется вход")
     svc = EncryptionService(session, settings)
@@ -323,11 +375,9 @@ async def ui_encrypt(
         record = await svc.encrypt_message(user.id, message, algorithm)
     except CryptoError as exc:
         return _redirect("/dashboard", "error", _error_text(exc))
-    response = _redirect("/dashboard", "ok", f"Запись {record.id.hex[:8]} создана")
     return RedirectResponse(
         f"/dashboard?kind=ok&flash={quote('Запись создана')}&last={record.id}",
         status_code=303,
-        headers=dict(response.headers),
     )
 
 
@@ -339,7 +389,7 @@ async def ui_encrypt_file(
     file: Annotated[UploadFile, File()],
     algorithm: str = Form("kuznechik"),
 ) -> RedirectResponse:
-    """Шифрование загруженного файла (FR-U1, вход файлом)."""
+    """Шифрование загруженного файла."""
     if user is None:
         return _redirect("/", "error", "Требуется вход")
     content = await file.read()
@@ -364,7 +414,7 @@ async def decrypt_modal(
     session: SessionDep,
     settings: SettingsDep,
 ) -> Response:
-    """Фрагмент для модалки: открытый текст записи (FR-U2)."""
+    """Фрагмент для модалки: открытый текст записи."""
     if user is None:
         return HTMLResponse("<p class='flash error'>Требуется вход</p>", status_code=401)
     svc = EncryptionService(session, settings)
@@ -389,7 +439,7 @@ async def export_file(
     settings: SettingsDep,
     format: str = "pdf",
 ) -> Response:
-    """Скачивание PDF (с ЭЦП) или TXT из интерфейса (FR-U4, FR-U5)."""
+    """Скачивание PDF (с ЭЦП) или TXT из интерфейса."""
     if user is None:
         return _redirect("/", "error", "Требуется вход")
     svc = EncryptionService(session, settings)
@@ -423,7 +473,7 @@ async def signature_file(
     session: SessionDep,
     settings: SettingsDep,
 ) -> Response:
-    """Скачать detached-подпись .sig для PDF записи (FR-C9, FR-U5)."""
+    """Скачать detached-подпись .sig для PDF записи."""
     if user is None:
         return _redirect("/", "error", "Требуется вход")
     svc = EncryptionService(session, settings)
@@ -440,8 +490,6 @@ async def signature_file(
         content=sig,
         media_type="application/octet-stream",
         headers={
-            "Content-Disposition": (
-                f'attachment; filename="{record_filename(record, "sig")}"'
-            )
+            "Content-Disposition": f'attachment; filename="{record_filename(record, "sig")}"'
         },
     )

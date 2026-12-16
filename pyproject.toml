@@ -1,12 +1,14 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "cryptography-app"
 version = "0.1.0"
-description = "Курсовая по ИБ: RSA-32768, Кузнечик, Стрибог-512, ЭЦП ГОСТ 34.10-2018, 3FA, PDF с подписью"
-requires-python = ">=3.11"
+description = "Курсовая работа по ИБ: ГОСТ-криптография (RSA-32768, «Кузнечик», «Стрибог», ЭЦП) в веб-приложении"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
@@ -18,20 +20,22 @@ dependencies = [
     "pyjwt>=2.8",
     "pyotp>=2.9",
     "aiosmtplib>=3.0",
-    "reportlab>=4.0",
+    "reportlab>=4.1",
     "jinja2>=3.1",
     "python-multipart>=0.0.9",
     "gostcrypto>=1.2.5",
+    "qrcode[pil]>=7.4",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0",
+    "pytest>=8",
     "pytest-asyncio>=0.23",
     "httpx>=0.27",
-    "ruff>=0.5",
+    "ruff>=0.6",
     "mypy>=1.10",
     "cryptography>=42.0",
+    "aiosqlite>=0.20",
     "gmpy2>=2.1; platform_system != 'Windows' or python_version < '3.14'",
 ]
 
@@ -40,24 +44,38 @@ include = ["app*"]
 
 [tool.ruff]
 line-length = 99
-target-version = "py311"
+target-version = "py312"
+src = ["."]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
+select = ["E", "F", "I", "N", "UP", "B", "SIM", "C4", "PTH"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["app"]
+known-first-party = ["app", "tests"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+"app/routers/*.py" = ["B008"]
+# P, Q, C — обозначения точек из ГОСТ 34.10-2018 (п. 6.2/6.3):
+# сохраняем нотацию стандарта вместо snake_case.
+"scripts/extract_gost_params.py" = ["N806"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"
+check_untyped_defs = true
 disallow_untyped_defs = true
-disallow_incomplete_defs = true
-warn_redundant_casts = true
-warn_unused_ignores = true
 no_implicit_optional = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+show_error_codes = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["asyncpg.*", "reportlab.*", "gostcrypto.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-addopts = "-q"
+pythonpath = ["."]

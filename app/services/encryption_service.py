@@ -40,6 +40,11 @@ logger = logging.getLogger("app.encryption")
 GUEST_MAX_BYTES = 1000
 MAX_HISTORY_LIMIT = 200
 
+# Кэш загруженных RSA-пулов: (абсолютный путь, mtime файла, key_id) → сервис.
+# Без него каждый запрос заново читал и валидировал все пары пула
+# (для 24 пар по 32768 бит — сотни миллисекунд на пустом месте).
+_RSA_CACHE: dict[tuple[str, int, str], RsaService] = {}
+
 
 def load_crypto_services() -> tuple[type[RsaService] | None, type[SignatureService] | None]:
     """Вернуть классы RSA/ЭЦП либо None, если модули криптоядра недоступны."""
@@ -78,12 +83,20 @@ class EncryptionService:
         return svc, kid
 
     def _rsa(self, key_id: str | None) -> tuple[RsaService, str]:
-        """Сервис RSA из JSONL-пула через фабрику from_keystore."""
+        """Сервис RSA из JSONL-пула; пул кэшируется по пути и времени изменения."""
         if self._rsa_cls is None:
             raise CryptoError("RSA-сервис недоступен (app/crypto/rsa_service.py не загружен)")
         kid = key_id or self._settings.active_rsa_key_id
-        svc = self._rsa_cls.from_keystore(self._settings.rsa_keystore_path, kid)
-        return svc, kid
+        path = self._settings.rsa_keystore_path
+        try:
+            cache_key = (str(path.resolve()), path.stat().st_mtime_ns, kid)
+        except OSError as exc:
+            raise CryptoError(f"keystore RSA недоступен: {exc}") from exc
+        cached = _RSA_CACHE.get(cache_key)
+        if cached is None:
+            cached = self._rsa_cls.from_keystore(path, kid)
+            _RSA_CACHE[cache_key] = cached
+        return cached, kid
 
     # -------------------------------------------------------------- шифрование
 
