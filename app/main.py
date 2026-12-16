@@ -14,8 +14,9 @@ from fastapi import FastAPI
 from app import __version__
 from app.core.config import Settings, get_settings
 from app.core.db import build_engine, build_session_factory
+from app.core.exceptions import register_exception_handlers
 from app.core.logging_setup import setup_logging
-from app.routers import auth, health
+from app.routers import guest, health, records, ui, auth
 from app.services.mail_service import get_mail_backend
 
 logger = logging.getLogger("app")
@@ -54,7 +55,14 @@ def create_app() -> FastAPI:
     )
     app.state.settings = settings
     app.include_router(health.router)
+    app.include_router(records.router)
+    app.include_router(records.admin_router)
+    app.include_router(guest.router)
+    app.include_router(ui.router)
     app.include_router(auth.router)
+    register_exception_handlers(app)
+
+
     return app
 
 

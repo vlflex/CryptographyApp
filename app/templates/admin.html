@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Админ — Cryptography App{% endblock %}
+{% block content %}
+<h1>Админ-панель: все записи</h1>
+
+<div class="panel">
+  <form method="get" action="/admin" style="display:flex;gap:10px;flex-wrap:wrap;">
+    <select name="algorithm">
+      <option value="">Все алгоритмы</option>
+      <option value="kuznechik" {% if request.query_params.get('algorithm')=='kuznechik' %}selected{% endif %}>Кузнечик</option>
+      <option value="rsa" {% if request.query_params.get('algorithm')=='rsa' %}selected{% endif %}>RSA</option>
+    </select>
+    <input type="date" name="date_from" value="{{ request.query_params.get('date_from','') }}">
+    <button type="submit">Фильтровать</button>
+  </form>
+</div>
+
+<div class="panel">
+  {% if records %}
+  <table>
+    <tr><th>ID</th><th>Пользователь</th><th>Алгоритм</th><th>Ключ</th>
+        <th>Размер</th><th>Файл</th><th>Дата</th></tr>
+    {% for r in records %}
+    <tr>
+      <td class="mono">{{ r.id.hex[:8] }}</td>
+      <td class="mono">{{ r.user_id.hex[:8] }}</td>
+      <td>{{ r.algorithm }}</td>
+      <td class="mono">{{ r.key_id }}</td>
+      <td>{{ r.size_bytes }} Б</td>
+      <td>{{ r.original_name or '—' }}</td>
+      <td>{{ r.created_at.strftime('%Y-%m-%d %H:%M') if r.created_at else '' }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">Нет записей по выбранному фильтру.</p>
+  {% endif %}
+</div>
+{% endblock %}

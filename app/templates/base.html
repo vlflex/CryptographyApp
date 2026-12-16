@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Cryptography App{% endblock %}</title>
+<style>
+  :root { --bg:#0f1420; --panel:#171e2e; --fg:#d7dde8; --muted:#8a94a6;
+          --acc:#4da3ff; --ok:#3fb96f; --err:#e06c75; --line:#2a3550; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:15px/1.5 "Segoe UI", system-ui, sans-serif; }
+  nav { display:flex; gap:18px; align-items:center; padding:12px 24px;
+        background:var(--panel); border-bottom:1px solid var(--line); }
+  nav .logo { font-weight:700; color:var(--acc); letter-spacing:.5px; }
+  nav a { color:var(--fg); text-decoration:none; opacity:.85; }
+  nav a:hover { opacity:1; color:var(--acc); }
+  nav .right { margin-left:auto; color:var(--muted); font-size:13px; }
+  main { max-width:1080px; margin:24px auto; padding:0 16px; }
+  h1,h2 { font-weight:600; }
+  .panel { background:var(--panel); border:1px solid var(--line);
+           border-radius:10px; padding:18px; margin-bottom:20px; }
+  textarea, input, select { width:100%; background:#0c1120; color:var(--fg);
+           border:1px solid var(--line); border-radius:6px; padding:8px;
+           font:inherit; margin-bottom:10px; }
+  textarea { min-height:110px; font-family:Consolas,monospace; }
+  button, .btn { background:var(--acc); color:#04101f; border:0; border-radius:6px;
+           padding:9px 16px; font-weight:600; cursor:pointer; text-decoration:none;
+           display:inline-block; }
+  button:hover, .btn:hover { filter:brightness(1.15); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; }
+  .mono { font-family:Consolas,"Courier New",monospace; font-size:12px;
+          word-break:break-all; color:#9fd0ff; }
+  .flash { padding:10px 14px; border-radius:6px; margin-bottom:16px; }
+  .flash.ok { background:rgba(63,185,111,.15); border:1px solid var(--ok); }
+  .flash.error { background:rgba(224,108,117,.15); border:1px solid var(--err); }
+  .muted { color:var(--muted); font-size:13px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+  @media (max-width:760px){ .grid2{grid-template-columns:1fr;} }
+  #modal { position:fixed; inset:0; background:rgba(0,0,0,.6);
+           display:flex; align-items:center; justify-content:center; }
+  #modal .panel { max-width:640px; width:92%; max-height:80vh; overflow:auto; }
+  pre.plain { white-space:pre-wrap; word-break:break-word;
+              background:#0c1120; border:1px solid var(--line);
+              border-radius:6px; padding:10px; font-family:Consolas,monospace; }
+</style>
+</head>
+<body>
+<nav>
+  <span class="logo">🔐 Cryptography&nbsp;App</span>
+  <a href="/">Главная</a>
+  {% if user %}<a href="/dashboard">Шифрование</a>{% endif %}
+  {% if user %}<a href="/dashboard">История</a>{% endif %}
+  {% if user and user.rank == 'admin' %}<a href="/admin">Админ</a>{% endif %}
+  <a href="/verify">Проверка ЭЦП</a>
+  <span class="right">
+    {% if user %}{{ user.login }} · {{ user.rank }} ·
+      <a href="/logout">Выйти</a>
+    {% else %}гость{% endif %}
+  </span>
+</nav>
+<main>
+  {% if flash %}<div class="flash {{ 'ok' if flash_kind=='ok' else 'error' }}">{{ flash }}</div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+<div id="modal-holder"></div>
+<script>
+  // Мини-HTMX: data-hx-get без внешних библиотек.
+  document.addEventListener('click', async (ev) => {
+    const el = ev.target.closest('[data-hx-get]');
+    if (!el) return;
+    ev.preventDefault();
+    const res = await fetch(el.getAttribute('data-hx-get'), {credentials:'same-origin'});
+    const html = await res.text();
+    const holder = document.getElementById('modal-holder');
+    holder.innerHTML = '<div id="modal"><div class="panel">' + html +
+      '<button onclick="document.getElementById(\'modal-holder\').innerHTML=\'\'">Закрыть</button></div></div>';
+  });
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>
