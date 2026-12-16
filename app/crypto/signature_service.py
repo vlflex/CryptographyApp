@@ -204,7 +204,9 @@ class SignatureService:
         return (self._pair.qx, self._pair.qy)
 
     @classmethod
-    def load_or_create(cls, path: Path, curve: CurveParams = GOST_TEST_CURVE_512) -> SignatureService:
+    def load_or_create(
+        cls, path: Path, curve: CurveParams = GOST_TEST_CURVE_512
+    ) -> SignatureService:
         """Загрузить keystore/signature_key.json либо создать и сохранить новый ключ."""
         if path.exists():
             try:
