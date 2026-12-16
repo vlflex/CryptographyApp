@@ -1,0 +1,57 @@
+"""Параметры тестовых кривых ГОСТ 34.10-2018 (Приложение А).
+
+Источник: официальный текст ГОСТ 34.10-2018, Прил. А.2 (256 бит) и
+А.3 (512 бит). Значения извлечены scripts/extract_gost_params.py из
+uploads/ГОСТы.docx и верифицированы: десятичная и шестнадцатеричная
+записи совпали, точки лежат на кривой, qP = O, dP = Q, kP = C,
+r = xc mod q, s = (r*d + k*e) mod q, проверка по алгоритму II (6.3).
+
+Это ПУБЛИЧНЫЕ параметры контрольных примеров стандарта; секретным
+является только ключ подписи d, который генерируется приложением.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class CurveParams:
+    """Параметры схемы ЭЦП по ГОСТ 34.10-2018, п. 5.3."""
+
+    name: str
+    p: int
+    a: int
+    b: int
+    m: int
+    q: int
+    xp: int
+    yp: int
+
+    @property
+    def byte_len(self) -> int:
+        """Длина октетной строки числа (l/8 по п. 5.3)."""
+        return (self.q.bit_length() + 7) // 8
+
+
+GOST_TEST_CURVE_256 = CurveParams(  # Прил. А.2, 256 бит (2^254 < q < 2^256, l=256)
+    name="gost_test_curve_256",
+    p=0x8000000000000000000000000000000000000000000000000000000000000431,
+    a=0x7,
+    b=0x5FBFF498AA938CE739B8E022FBAFEF40563F6E6A3472FC2A514C0CE9DAE23B7E,
+    m=0x8000000000000000000000000000000150FE8A1892976154C59CFC193ACCF5B3,
+    q=0x8000000000000000000000000000000150FE8A1892976154C59CFC193ACCF5B3,
+    xp=0x2,
+    yp=0x8E2A8A0E65147D4BD6316030E16D19C85C97F0A9CA267122B96ABBCEA7E8FC8,
+)
+
+GOST_TEST_CURVE_512 = CurveParams(  # Прил. А.3, 512 бит (2^508 < q < 2^512, l=512)
+    name="gost_test_curve_512",
+    p=0x4531ACD1FE0023C7550D267B6B2FEE80922B14B2FFB90F04D4EB7C09B5D2D15DF1D852741AF4704A0458047E80E4546D35B8336FAC224DD81664BBF528BE6373,
+    a=0x7,
+    b=0x1CFF0806A31116DA29D8CFA54E57EB748BC5F377E49400FDD788B649ECA1AC4361834013B2AD7322480A89CA58E0CF74BC9E540C2ADD6897FAD0A3084F302ADC,
+    m=0x4531ACD1FE0023C7550D267B6B2FEE80922B14B2FFB90F04D4EB7C09B5D2D15DA82F2D7ECB1DBAC719905C5EECC423F1D86E25EDBE23C595D644AAF187E6E6DF,
+    q=0x4531ACD1FE0023C7550D267B6B2FEE80922B14B2FFB90F04D4EB7C09B5D2D15DA82F2D7ECB1DBAC719905C5EECC423F1D86E25EDBE23C595D644AAF187E6E6DF,
+    xp=0x24D19CC64572EE30F396BF6EBBFD7A6C5213B3B3D7057CC825F91093A68CD762FD60611262CD838DC6B60AA7EEE804E28BC849977FAC33B4B530F1B120248A9A,
+    yp=0x2BB312A43BD2CE6E0D020613C857ACDDCFBF061E91E5F2C3F32447C259F39B2C83AB156D77F1496BF7EB3351E1EE4E43DC1A18B91B24640B6DBB92CB1ADD371E,
+)
