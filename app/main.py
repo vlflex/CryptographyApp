@@ -1,0 +1,56 @@
+"""Фабрика приложения FastAPI: lifespan, состояние, роутеры.
+
+Запуск: uvicorn app.main:app --reload
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from app import __version__
+from app.core.config import Settings, get_settings
+from app.core.db import build_engine, build_session_factory
+from app.core.logging_setup import setup_logging
+from app.routers import health
+
+logger = logging.getLogger("app")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Ресурсы приложения: создаются на старте, освобождаются на остановке."""
+    settings: Settings = app.state.settings
+    setup_logging(settings.log_dir / "app.log")
+    logger.info("Запуск %s v%s (env=%s)", settings.app_name, __version__, settings.app_env)
+
+    engine = build_engine(settings.database_url, echo=False)
+    app.state.engine = engine
+    app.state.session_factory = build_session_factory(engine)
+    logger.info("Пул соединений PostgreSQL создан")
+
+    yield
+
+    await engine.dispose()
+    logger.info("Пул соединений закрыт, приложение остановлено")
+
+
+def create_app() -> FastAPI:
+    """Собрать приложение: настройки, lifespan, роутеры."""
+    settings = get_settings()
+    app = FastAPI(
+        title=settings.app_name,
+        version=__version__,
+        description="ГОСТ-криптография: RSA-32768, Кузнечик, Стрибог-512, ЭЦП, 3FA",
+        lifespan=lifespan,
+        debug=settings.debug,
+    )
+    app.state.settings = settings
+    app.include_router(health.router)
+    return app
+
+
+app = create_app()
