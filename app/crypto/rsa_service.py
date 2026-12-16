@@ -1,15 +1,15 @@
 """RSA-32768 (FR-C1, B.1.2): OAEP поверх Стрибог-512, CRT-расшифрование, блоки.
 
 Схема (соответствует RFC 8017, PKCS#1 v2.2):
-  * padding OAEP: hash = Стрибог-512 (ГОСТ 34.11-2018), MGF1 на том же хэше,
-    label = None; параметр ``hash_func`` допускает подстановку hashlib-
-    алгоритмов для кросс-проверки с библиотекой ``cryptography`` в тестах;
-  * разбиение на блоки: max_block = k - 2*hlen - 2, где k = octets(n)
-    (для 32768 бит и hlen=64 это 4096 - 130 = 3966 байт);
-  * расшифрование ускорено по китайской теореме об остатках (dmp1, dmq1,
-    iqmp из keystore); эталонный путь pow(c, d, n) оставлен для сверки;
-  * пул пар загружается из JSONL (keystore/rsa_keys.jsonl), все числа —
-    hex-строки без префикса 0x (формат scripts/generate_keys.py).
+* padding OAEP: hash = Стрибог-512 (ГОСТ 34.11-2018), MGF1 на том же хэше,
+  label пустой; параметр ``hash_func`` допускает подстановку hashlib-
+  алгоритмов для кросс-проверки с библиотекой ``cryptography`` в тестах;
+* разбиение на блоки: max_block = k - 2*hlen - 2, где k = octets(n)
+  (для 32768 бит и hlen=64 это 4096 - 130 = 3966 байт);
+* расшифрование ускорено по китайской теореме об остатках (dmp1, dmq1,
+  iqmp из keystore); эталонный путь pow(c, d, n) оставлен для сверки;
+* пул пар загружается из JSONL (keystore/rsa_keys.jsonl), все числа —
+  hex-строки без префикса 0x (формат scripts/generate_keys.py).
 
 encrypt() возвращает (шифртекст, key_id) — ключ записи сохраняется в БД,
 чтобы дешифровать позже той же парой из пула (FR-U1, FR-D1).
@@ -249,10 +249,10 @@ class RsaService:
 
 
 def count_prime_candidates(bits: int) -> Decimal:
-    """π(2^bits) − π(2^(bits−1)) — число простых bits-битного диапазона (оценка).
+    """π(2^bits) − π(2^(bits−1)) — оценка числа простых bits-битного диапазона.
 
-    Использует разложение x·ln x − y·ln y (без промежуточного переполнения
-    при больших x) и применяется для таблицы значений FR-C2 (B.1.4).
+    Применяется для таблицы значений FR-C2 (B.1.4): используется асимптотика
+    π(x) ≈ x / ln x, вычисление в Decimal без промежуточного переполнения.
     """
     getcontext().prec = 60
     ln2 = Decimal(2).ln()
@@ -260,13 +260,12 @@ def count_prime_candidates(bits: int) -> Decimal:
     lower = Decimal(bits - 1) * ln2
     hi = Decimal(2) ** Decimal(bits)
     lo = Decimal(2) ** Decimal(bits - 1)
-    pi_upper = hi / upper
-    pi_lower = lo / lower
-    return pi_upper - pi_lower
+    return hi / upper - lo / lower
 
 
 __all__ = [
     "OAEP_OVERHEAD_BYTES",
+    "HashFunc",
     "RsaKeyPair",
     "RsaService",
     "count_prime_candidates",
