@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Кабинет — Cryptography App{% endblock %}
+{% block content %}
+<h1>Кабинет: шифрование и история</h1>
+
+<div class="panel">
+  <h2>Зашифровать сообщение</h2>
+  <form method="post" action="/encrypt">
+    <textarea name="message" placeholder="Открытый текст (до 100 КБ)" required></textarea>
+    <select name="algorithm">
+      <option value="kuznechik">Кузнечик (ГОСТ 34.12/34.13, CTR+имитовставка)</option>
+      <option value="rsa">RSA-32768 (OAEP Стрибог)</option>
+    </select>
+    <button type="submit">Зашифровать</button>
+  </form>
+  {% if last %}
+  <p class="muted">Последняя запись: <span class="mono">{{ last }}</span></p>
+  <a class="btn" href="/records/{{ last }}/export-file?format=pdf">Скачать PDF</a>
+  <a class="btn" href="/records/{{ last }}/export-file?format=txt">TXT</a>
+  {% endif %}
+</div>
+
+<div class="panel">
+  <h2>История записей</h2>
+  {% if records %}
+  <table>
+    <tr><th>ID</th><th>Алгоритм</th><th>Ключ</th><th>Размер</th>
+        <th>Файл</th><th>Дата</th><th>Действия</th></tr>
+    {% for r in records %}
+    <tr>
+      <td class="mono">{{ r.id.hex[:8] }}</td>
+      <td>{{ r.algorithm }}</td>
+      <td class="mono">{{ r.key_id }}</td>
+      <td>{{ r.size_bytes }} Б</td>
+      <td>{{ r.original_name or '—' }}</td>
+      <td>{{ r.created_at.strftime('%Y-%m-%d %H:%M') if r.created_at else '' }}</td>
+      <td>
+        <button data-hx-get="/records/{{ r.id }}/decrypt-modal">Дешифровать</button>
+        <a class="btn" href="/records/{{ r.id }}/export-file?format=pdf">PDF</a>
+        <a class="btn" href="/records/{{ r.id }}/export-file?format=txt">TXT</a>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="muted">Записей пока нет.</p>
+  {% endif %}
+</div>
+{% endblock %}

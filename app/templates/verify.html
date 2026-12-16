@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Проверка ЭЦП — Cryptography App{% endblock %}
+{% block content %}
+<h1>Проверка электронной подписи PDF</h1>
+
+<div class="panel">
+  <form id="verify-form">
+    <label class="muted">PDF-файл (экспортированная запись):</label>
+    <input type="file" name="pdf_file" accept=".pdf,application/pdf" required>
+    <label class="muted">Файл подписи (.sig):</label>
+    <input type="file" name="sig_file" accept=".sig,application/octet-stream" required>
+    <button type="submit">Проверить подпись</button>
+  </form>
+  <div id="result"></div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('verify-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const res = await fetch('/records/verify-signature', {method:'POST', body: fd});
+  const data = await res.json();
+  const ok = data.valid === true;
+  document.getElementById('result').innerHTML = ok
+    ? '<div class="flash ok">✔ Подпись ВАЛИДНА: данные не повреждены, автор — владелец ключа ЭЦП.</div>'
+    : '<div class="flash error">✘ Подпись НЕВАЛИДНА: файл изменён или подпись не соответствует.</div>';
+});
+</script>
+{% endblock %}

@@ -61,10 +61,12 @@ def test_ctr_gost_3413_a23_via_service() -> None:
 
 
 def test_mac_gost_3413_a27() -> None:
-    mac_cipher = gostcipher.new("kuznechik", bytearray(KEY_STD), gostcipher.MODE_MAC)
+    mac_cipher = gostcipher.new(
+        "kuznechik", bytearray(KEY_STD), gostcipher.MODE_MAC)
     mac_cipher.update(bytearray(P4_STD))
     assert bytes(mac_cipher.digest(8)) == MAC64_STD
-    mac_cipher2 = gostcipher.new("kuznechik", bytearray(KEY_STD), gostcipher.MODE_MAC)
+    mac_cipher2 = gostcipher.new(
+        "kuznechik", bytearray(KEY_STD), gostcipher.MODE_MAC)
     mac_cipher2.update(bytearray(P4_STD))
     assert bytes(mac_cipher2.digest(16)) == MAC128_STD
 

@@ -14,8 +14,10 @@ from fastapi import FastAPI
 from app import __version__
 from app.core.config import Settings, get_settings
 from app.core.db import build_engine, build_session_factory
+from app.core.exceptions import register_exception_handlers
 from app.core.logging_setup import setup_logging
-from app.routers import health
+from app.routers import guest, health, records, ui, auth
+from app.services.mail_service import get_mail_backend
 
 logger = logging.getLogger("app")
 
@@ -30,7 +32,28 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     engine = build_engine(settings.database_url, echo=False)
     app.state.engine = engine
     app.state.session_factory = build_session_factory(engine)
-    logger.info("Пул соединений PostgreSQL создан")
+    app.state.mail_backend = get_mail_backend(settings)
+    logger.info(
+        "Пул соединений PostgreSQL создан, mail-бэкенд: %s", settings.mail_backend
+    )
+
+    # Крипто-сервисы: пул RSA (OAEP-Стрибог) и ключ ЭЦП ГОСТ 34.10-2018
+    from app.crypto.rsa_service import RsaService
+    from app.crypto.signature_service import SignatureService
+
+    app.state.rsa_service = RsaService.from_keystore(
+        settings.rsa_keystore_path,
+        settings.active_rsa_key_id,
+    )
+    logger.info(
+        "RSA: загружено %d пар, активна %s",
+        len(app.state.rsa_service.key_ids()),
+        app.state.rsa_service.active_key_id,
+    )
+    app.state.signature_service = SignatureService.load_or_create(
+        settings.signature_key_path
+    )
+    logger.info("ЭЦП ГОСТ 34.10-2018: ключ %s готов", settings.signature_key_path)
 
     yield
 
@@ -50,6 +73,14 @@ def create_app() -> FastAPI:
     )
     app.state.settings = settings
     app.include_router(health.router)
+    app.include_router(records.router)
+    app.include_router(records.admin_router)
+    app.include_router(guest.router)
+    app.include_router(ui.router)
+    app.include_router(auth.router)
+    register_exception_handlers(app)
+
+
     return app
 
 
