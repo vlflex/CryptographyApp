@@ -7,28 +7,28 @@
 <div class="grid2">
   <div class="panel">
     <h2>Вход</h2>
-    <!-- Обработчик POST /auth/login предоставляет Агент 2 (routers/auth.py). -->
-    <form method="post" action="/auth/login">
+    <form method="post" action="/ui/login">
       <input name="login" placeholder="Логин" required>
       <input name="password" type="password" placeholder="Пароль" required>
       <button type="submit">Войти → шаг 3FA</button>
     </form>
-    <p class="muted"><a href="/auth/forgot">Забыли пароль?</a></p>
+    <p class="muted"><a href="/recovery">Забыли пароль?</a></p>
   </div>
 
   <div class="panel">
     <h2>Регистрация</h2>
-    <!-- Обработчик POST /auth/register предоставляет Агент 2. -->
-    <form method="post" action="/auth/register">
-      <input name="login" placeholder="Логин (a-z0-9_, 3–50)" required>
+    <form method="post" action="/ui/register">
+      <input name="login" placeholder="Логин (a-zA-Z0-9_, 3–50)" required>
       <input name="email" type="email" placeholder="E-mail" required>
       <input name="password" type="password" placeholder="Пароль (8–64)" required>
       <select name="rank">
         <option value="user">Пользователь</option>
         <option value="guest">Гость (демо)</option>
+        <option value="admin">Администратор</option>
       </select>
       <button type="submit">Зарегистрироваться</button>
     </form>
+    <p class="muted">После регистрации покажем TOTP-секрет и 10 резервных кодов — сохраните их.</p>
   </div>
 </div>
 
@@ -42,6 +42,7 @@
   <div class="mono" id="guest-out"></div>
 </div>
 {% endblock %}
+
 {% block scripts %}
 <script>
 document.getElementById('guest-form').addEventListener('submit', async (e) => {

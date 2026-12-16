@@ -1,17 +1,17 @@
-"""Mail-бэкенды для доставки одноразовых кодов 3FA и сброса пароля.
+"""Mail-бэкенды для доставки одноразовых кодов 3FA и сброса пароля (FR-A4).
 
-Протокол ``MailBackend`` позволяет подменять доставку в тестах; в dev/демо
-код пишется в лог (ConsoleMailBackend), в проде уходит SMTP (Mailpit из
-docker-compose или smtp.mail.ru) через aiosmtplib (FR-A4, C.3).
+Протокол ``MailBackend`` позволяет подменять доставку в тестах: в dev/тестах
+код пишется в лог (ConsoleMailBackend), в демо/проде уходит по SMTP
+(smtp.mail.ru, пароль для внешних приложений) через aiosmtplib.
 """
 
 from __future__ import annotations
 
 import logging
+from email.message import EmailMessage
 from typing import Protocol
 
 import aiosmtplib
-from email.message import EmailMessage
 
 from app.core.config import Settings
 from app.core.constants import OTP_PURPOSE_LOGIN
@@ -39,14 +39,14 @@ def _build_message(
         subject = "Код входа в Cryptography App"
         body = (
             f"Ваш код подтверждения входа: {code}\n"
-            f"Код действён {ttl_seconds // 60} мин. "
+            f"Код действителен {ttl_seconds // 60} мин. "
             "Если вы не запрашивали вход — измените пароль."
         )
     else:
         subject = "Код восстановления пароля — Cryptography App"
         body = (
             f"Ваш код сброса пароля: {code}\n"
-            f"Код действён {ttl_seconds // 60} мин. "
+            f"Код действителен {ttl_seconds // 60} мин. "
             "Никому не сообщайте этот код."
         )
     message = EmailMessage()
@@ -66,7 +66,7 @@ class ConsoleMailBackend:
 
 
 class SmtpMailBackend:
-    """SMTP-бэкенд: aiosmtplib, SSL/STARTTLS по настройкам (Mailpit/smtp.mail.ru)."""
+    """SMTP-бэкенд: aiosmtplib, implicit TLS (465) или STARTTLS (587)."""
 
     def __init__(self, settings: Settings) -> None:
         """Сохранить параметры подключения и письма из конфигурации."""
@@ -80,34 +80,29 @@ class SmtpMailBackend:
         self._from = settings.email_from
 
     async def send_otp(self, email: str, code: str, purpose: str) -> None:
-        """Отправить письмо; сетевые сбои поднимают MailSendError (502 на роутере)."""
+        """Отправить письмо; сетевые сбои поднимают MailSendError."""
         message = _build_message(
             self._from, self._settings.otp_ttl_seconds, email, code, purpose
         )
-        kwargs: dict[str, object] = {
-            "hostname": self._host,
-            "port": self._port,
-            "timeout": self._timeout,
-        }
-        if self._security == "ssl":
-            import ssl as _ssl
-
-            kwargs["wrapper"] = _ssl  # aiosmtplib >= 2: implicit TLS через ssl-модуль
-        elif self._security == "starttls":
-            kwargs["start_tls"] = True
-        if self._login:
-            kwargs["username"] = self._login
-            kwargs["password"] = self._password
         try:
-            await aiosmtplib.send(message, **kwargs)
-        except aiosmtplib.AIOSMTPException as exc:
+            await aiosmtplib.send(
+                message,
+                hostname=self._host,
+                port=self._port,
+                username=self._login or None,
+                password=self._password or None,
+                use_tls=self._security == "ssl",
+                start_tls=True if self._security == "starttls" else None,
+                timeout=self._timeout,
+            )
+        except (aiosmtplib.SMTPException, OSError) as exc:
             logger.error("SMTP-отправка не удалась (%s -> %s): %s", purpose, email, exc)
             raise MailSendError("Не удалось отправить письмо с кодом") from exc
         logger.info("Код %s отправлен на %s через SMTP", purpose, email)
 
 
 def get_mail_backend(settings: Settings) -> MailBackend:
-    """Фабрика бэкенда по MAIL_BACKEND: console (dev) или smtp (prod)."""
+    """Фабрика бэкенда по MAIL_BACKEND: console (dev) или smtp (демо/прод)."""
     if settings.mail_backend == "smtp":
         return SmtpMailBackend(settings)
     return ConsoleMailBackend()

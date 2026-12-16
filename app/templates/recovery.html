@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Восстановление пароля — Cryptography App{% endblock %}
+{% block content %}
+<h1>Восстановление пароля</h1>
+<div class="grid2">
+  <div class="panel">
+    <h2>Шаг 1 · Запросить код</h2>
+    <form method="post" action="/ui/recovery-request">
+      <input name="login" placeholder="Логин" required>
+      <button type="submit">Отправить код на почту</button>
+    </form>
+  </div>
+  <div class="panel">
+    <h2>Шаг 2 · Установить новый пароль</h2>
+    <form method="post" action="/ui/recovery-reset">
+      <input name="login" placeholder="Логин" required>
+      <input name="code" inputmode="numeric" maxlength="6" placeholder="Код из письма" required>
+      <input name="new_password" type="password" placeholder="Новый пароль (8–64)" required>
+      <button type="submit">Изменить пароль</button>
+    </form>
+    <p class="muted">Все ранее выданные токены будут инвалидированы.</p>
+  </div>
+</div>
+<a class="btn" href="/">Ко входу</a>
+{% endblock %}

@@ -3,22 +3,43 @@
 {% block content %}
 <h1>Кабинет: шифрование и история</h1>
 
-<div class="panel">
-  <h2>Зашифровать сообщение</h2>
-  <form method="post" action="/encrypt">
-    <textarea name="message" placeholder="Открытый текст (до 100 КБ)" required></textarea>
-    <select name="algorithm">
-      <option value="kuznechik">Кузнечик (ГОСТ 34.12/34.13, CTR+имитовставка)</option>
-      <option value="rsa">RSA-32768 (OAEP Стрибог)</option>
-    </select>
-    <button type="submit">Зашифровать</button>
-  </form>
-  {% if last %}
-  <p class="muted">Последняя запись: <span class="mono">{{ last }}</span></p>
-  <a class="btn" href="/records/{{ last }}/export-file?format=pdf">Скачать PDF</a>
-  <a class="btn" href="/records/{{ last }}/export-file?format=txt">TXT</a>
-  {% endif %}
+<div class="grid2">
+  <div class="panel">
+    <h2>Зашифровать сообщение</h2>
+    <form method="post" action="/encrypt">
+      <textarea name="message" placeholder="Открытый текст" required></textarea>
+      <select name="algorithm">
+        <option value="kuznechik">Кузнечик (ГОСТ 34.12/34.13, CTR + имитовставка)</option>
+        <option value="rsa">RSA-32768 (OAEP поверх Стрибог-512)</option>
+      </select>
+      <button type="submit">Зашифровать</button>
+    </form>
+    <p class="muted">В БД сохраняется только шифртекст, IV, MAC и key_id.</p>
+  </div>
+
+  <div class="panel">
+    <h2>Зашифровать файл</h2>
+    <form method="post" action="/ui/encrypt-file" enctype="multipart/form-data">
+      <input type="file" name="file" required>
+      <select name="algorithm">
+        <option value="kuznechik">Кузнечик</option>
+        <option value="rsa">RSA-32768</option>
+      </select>
+      <button type="submit">Зашифровать файл</button>
+    </form>
+  </div>
 </div>
+
+{% if last %}
+<div class="panel">
+  <h2>Последняя запись</h2>
+  <p class="mono">{{ last }}</p>
+  <a class="btn" href="/records/{{ last }}/export-file?format=pdf">Скачать PDF</a>
+  <a class="btn" href="/records/{{ last }}/signature-file">Скачать .sig</a>
+  <a class="btn" href="/records/{{ last }}/export-file?format=txt">TXT</a>
+  <a class="btn" href="/verify">Проверить подпись</a>
+</div>
+{% endif %}
 
 <div class="panel">
   <h2>История записей</h2>
@@ -37,7 +58,7 @@
       <td>
         <button data-hx-get="/records/{{ r.id }}/decrypt-modal">Дешифровать</button>
         <a class="btn" href="/records/{{ r.id }}/export-file?format=pdf">PDF</a>
-        <a class="btn" href="/records/{{ r.id }}/export-file?format=txt">TXT</a>
+        <a class="btn" href="/records/{{ r.id }}/signature-file">.sig</a>
       </td>
     </tr>
     {% endfor %}

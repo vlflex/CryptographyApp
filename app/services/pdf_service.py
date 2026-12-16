@@ -1,15 +1,14 @@
-"""PDF/TXT-экспорт записей со штампом ЭЦП (FR-U4, FR-U5, задачи D.3/D.4).
+"""PDF/TXT-экспорт записей со штампом ЭЦП (FR-U4, FR-U5; задачи D.3/D.4).
 
-PDF строится ReportLab Canvas с кириллическим шрифтом DejaVuSans; в блок
-метаданных попадают алгоритм, key_id, IV/MAC (hex), размер, дата, хэш
-Стрибог-512 и штамп «Подписано электронной подписью». Подпись ГОСТ
-34.10-2018 формирует SignatureService (Агент 1); её hex кладётся в
-/Signature и /SignedBy метаданные PDF, плюс отдельный .sig файл.
+PDF строится ReportLab Canvas с кириллическим DejaVuSans и ``invariant=1``
+(детерминированные /ID и дата) — повторная генерация той же записи даёт
+байт-в-байт тот же файл, поэтому detached-подпись можно перевыпустить.
 
-Если модуль signature_service ещё не готов (параллельная разработка),
-используется fallback-подпись HMAC-Streebog512 с ключом из jwt_secret —
-это НЕ ГОСТ ЭЦП, а заглушка среды разработки для сквозных тестов UI/PDF;
-как только появится app/crypto/signature_service.py, она отключится сама.
+Подпись — ГОСТ 34.10-2018 (SignatureService, кривая 512 бит, r||s LE, 128 байт).
+Подписываются ИТОГОВЫЕ байты PDF; метаданные со штампом проставляются ДО
+подписания, иначе проверка подписи была бы невозможна (самореференс).
+Штамп «Подписано электронной подписью» присутствует и в тексте документа,
+и в свойствах файла (/Subject, /Keywords) — требование FR-U5.
 """
 
 from __future__ import annotations
@@ -24,7 +23,8 @@ from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas as pdf_canvas
 
 from app.core.config import Settings
-from app.crypto.interfaces import load_crypto_services
+from app.crypto.errors import SignatureError
+from app.crypto.signature_service import SignatureService
 from app.models.record import Record
 
 logger = logging.getLogger("app.pdf")
@@ -36,6 +36,9 @@ PAGE_WIDTH, PAGE_HEIGHT = A4
 MARGIN = 18 * mm
 LINE_H = 12
 MAX_HEX_CHARS_PER_LINE = 76
+TEXT_CHARS_PER_LINE = 90
+
+_font_ready = False
 
 
 def _wrap(text: str, width: int) -> list[str]:
@@ -43,10 +46,7 @@ def _wrap(text: str, width: int) -> list[str]:
     return [text[i : i + width] for i in range(0, len(text), width)] or [""]
 
 
-_font_ready = False
-
-
-def _ensure_font(c: pdf_canvas.Canvas) -> None:
+def _ensure_font(canvas: pdf_canvas.Canvas) -> None:
     """Зарегистрировать DejaVuSans (кириллица) один раз на процесс."""
     global _font_ready
     if not _font_ready:
@@ -55,97 +55,71 @@ def _ensure_font(c: pdf_canvas.Canvas) -> None:
 
         pdfmetrics.registerFont(TTFont(FONT_NAME, str(FONT_PATH)))
         _font_ready = True
-    c.setFont(FONT_NAME, 10)
+    canvas.setFont(FONT_NAME, 10)
 
 
 class PdfService:
     """Генерация PDF/TXT и проверка ЭЦП экспортированных записей."""
 
     def __init__(self, settings: Settings) -> None:
+        """Загрузить (или создать) ключ подписи ГОСТ 34.10-2018."""
         self._settings = settings
-        self._settings = settings
-        _, sig_cls = load_crypto_services()
-        self._signature: object | None = None
-        self._fallback = False
-        if sig_cls is not None:
-            try:
-                self._signature = sig_cls(settings.signature_key_path)
-            except Exception as exc:  # noqa: BLE001 — деградация без ЭЦП
-                logger.warning("SignatureService не инициализирован: %s", exc)
-        if self._signature is None:
-            self._fallback = True
-            logger.warning(
-                "ЭЦП ГОСТ недоступна: используется dev-fallback HMAC-Streebog"
-            )
+        self._signer = SignatureService.load_or_create(settings.signature_key_path)
 
     @property
     def has_signature_service(self) -> bool:
-        """True, если подписываем (ГОСТ или dev-fallback)."""
+        """ЭЦП ГОСТ доступна всегда: ключ создаётся при первом обращении."""
         return True
 
     # ------------------------------------------------------------------- ЭЦП
 
-    def _fallback_key(self) -> bytes:
-        """Ключ dev-fallback — из JWT-секрета (только среда разработки)."""
-        from app.crypto.streebog_service import hash_streebog512
-
-        return hash_streebog512(
-            b"pdf-fallback:" + self._settings.jwt_secret_key.get_secret_value().encode()
-        )[:32]
-
     def sign(self, data: bytes) -> bytes:
-        """Подписать данные: ГОСТ 34.10 или dev-fallback HMAC-Стрибог."""
-        if self._signature is not None and not self._fallback:
-            return bytes(self._signature.sign(data))  # type: ignore[attr-defined]
-        import hmac
-
-        from app.crypto.streebog_service import hash_streebog512
-
-        return hmac.new(self._fallback_key(), hash_streebog512(data), "sha512").digest()
+        """Подписать данные по ГОСТ 34.10-2018 (r||s little-endian)."""
+        return self._signer.sign(data)
 
     def verify(self, data: bytes, sig: bytes) -> bool:
-        """Проверить подпись (ГОСТ — по открытому ключу хранилища)."""
+        """Проверить подпись; некорректная длина/компоненты → False."""
         if not sig:
             return False
-        if self._signature is not None and not self._fallback:
-            return bool(self._signature.verify(data, sig))  # type: ignore[attr-defined]
-        import hmac
-
-        from app.crypto.streebog_service import hash_streebog512
-
-        expected = hmac.new(
-            self._fallback_key(), hash_streebog512(data), "sha512"
-        ).digest()
-        return hmac.compare_digest(sig, expected)
+        try:
+            return self._signer.verify(data, sig)
+        except SignatureError:
+            return False
 
     # ------------------------------------------------------------------- PDF
 
     def generate_record_pdf(
         self, record: Record, plaintext: bytes, user_login: str = ""
     ) -> tuple[bytes, bytes]:
-        """Вернуть (pdf_bytes, sig_bytes): PDF с штампом + detached .sig."""
+        """Вернуть (pdf_bytes, sig_bytes): PDF со штампом + detached .sig."""
         buf = io.BytesIO()
-        c = pdf_canvas.Canvas(buf, pagesize=A4)
-        c.setTitle(f"Запись шифрования #{record.id}")
-        _ensure_font(c)
+        canvas = pdf_canvas.Canvas(buf, pagesize=A4, invariant=1)
+        canvas.setTitle(f"Запись шифрования #{record.id}")
+        canvas.setAuthor(self._settings.app_name)
+        canvas.setSubject(STAMP_TEXT)
+        canvas.setCreator(self._settings.app_name)
+        canvas.setKeywords(f"{STAMP_TEXT}; ГОСТ 34.10-2018; Стрибог-512")
+        _ensure_font(canvas)
 
         y = PAGE_HEIGHT - MARGIN
-        c.setFont(FONT_NAME, 16)
-        c.drawString(MARGIN, y, f"Запись шифрования #{record.id}")
+        canvas.setFont(FONT_NAME, 16)
+        canvas.drawString(MARGIN, y, f"Запись шифрования #{record.id}")
         y -= 2 * LINE_H
 
-        def line(text: str, size: int = 10, mono: bool = False) -> None:
+        def line(text: str, size: int = 10) -> None:
             nonlocal y
             if y < MARGIN + 6 * LINE_H:
-                c.showPage()
-                _ensure_font(c)
+                canvas.showPage()
+                _ensure_font(canvas)
                 y = PAGE_HEIGHT - MARGIN
-            c.setFont(FONT_NAME if not mono else FONT_NAME, size)
-            c.drawString(MARGIN, y, text)
+            canvas.setFont(FONT_NAME, size)
+            canvas.drawString(MARGIN, y, text)
             y -= LINE_H
 
+        created = (
+            record.created_at.strftime("%Y-%m-%d %H:%M:%S") if record.created_at else "-"
+        )
         line("Метаданные", 13)
-        created = record.created_at.strftime("%Y-%m-%d %H:%M:%S") if record.created_at else "-"
         line(f"Алгоритм: {record.algorithm}")
         line(f"Идентификатор ключа: {record.key_id}")
         line(f"IV (hex): {record.iv or '-'}")
@@ -154,61 +128,41 @@ class PdfService:
         line(f"Дата создания: {created}")
         if user_login:
             line(f"Пользователь: {user_login}")
-        line(f"Хэш Стрибог-512 (plaintext_hash): {record.plaintext_hash}", mono=True)
-        y -= LINE_H
+        line("Хэш Стрибог-512 открытого текста:")
+        for chunk in _wrap(record.plaintext_hash, MAX_HEX_CHARS_PER_LINE):
+            line(chunk, size=8)
+        y -= LINE_H // 2
 
-        line("Исходное сообщение:", 13)
+        line("Исходное сообщение (до):", 13)
         try:
             message = plaintext.decode("utf-8")
         except UnicodeDecodeError:
-            message = f"<бинарные данные, {len(plaintext)} байт, hex ниже>"
-        for chunk in _wrap(message, 90):
+            message = f"<бинарные данные, {len(plaintext)} байт>"
+        for chunk in _wrap(message, TEXT_CHARS_PER_LINE):
             line(chunk)
         y -= LINE_H // 2
 
-        line("Зашифрованное (ciphertext, hex):", 13)
+        line("Зашифрованное (после), hex:", 13)
         for chunk in _wrap(record.ciphertext.hex(), MAX_HEX_CHARS_PER_LINE):
-            line(chunk, size=8, mono=True)
+            line(chunk, size=8)
         y -= LINE_H // 2
 
-        signed = False
-        if self.has_signature_service:
-            line(f"Штамп: {STAMP_TEXT}", 12)
-            signed = True
-        else:
-            line("Штамп: ЭЦП недоступна (нет ключа подписи)", 12)
+        line(f"Штамп: {STAMP_TEXT}", 12)
+        line("Подпись: ГОСТ 34.10-2018, кривая 512 бит, файл .sig (r||s LE)", 9)
 
-        c.save()
+        canvas.save()
         pdf_bytes = buf.getvalue()
-
-        sig_bytes = self.sign(pdf_bytes) if signed else b""
-        pdf_bytes = self._embed_signature_metadata(pdf_bytes, sig_bytes)
+        sig_bytes = self.sign(pdf_bytes)
+        logger.info("PDF записи %s подписан по ГОСТ 34.10-2018", record.id)
         return pdf_bytes, sig_bytes
-
-    def _embed_signature_metadata(self, pdf_bytes: bytes, sig_bytes: bytes) -> bytes:
-        """Добавить в Info-словарь PDF /Signature (hex) и /SignedBy."""
-        if not sig_bytes:
-            return pdf_bytes
-        from pypdf import PdfReader, PdfWriter
-
-        reader = PdfReader(io.BytesIO(pdf_bytes))
-        writer = PdfWriter()
-        writer.append(reader)
-        writer.add_metadata(
-            {
-                "/Signature": sig_bytes.hex(),
-                "/SignedBy": self._settings.app_name,
-            }
-        )
-        out = io.BytesIO()
-        writer.write(out)
-        return out.getvalue()
 
     # ------------------------------------------------------------------- TXT
 
     def generate_txt_export(self, record: Record, plaintext: bytes) -> bytes:
-        """TXT: метаданные + открытый текст + hex шифртекста."""
-        created = record.created_at.strftime("%Y-%m-%d %H:%M:%S") if record.created_at else "-"
+        """TXT: метаданные + открытый текст + hex шифртекста + подпись."""
+        created = (
+            record.created_at.strftime("%Y-%m-%d %H:%M:%S") if record.created_at else "-"
+        )
         sig = self.sign(b"txt:" + record.ciphertext)
         lines = [
             f"Запись шифрования #{record.id}",
@@ -219,7 +173,8 @@ class PdfService:
             f"Размер: {record.size_bytes} байт",
             f"Дата: {created}",
             f"Хэш Стрибог-512: {record.plaintext_hash}",
-            f"Подпись (hex): {sig.hex() if sig else '-'}",
+            f"Штамп: {STAMP_TEXT}",
+            f"Подпись (hex): {sig.hex()}",
             "",
             "--- Исходное сообщение ---",
             plaintext.decode("utf-8", errors="replace"),
@@ -232,19 +187,7 @@ class PdfService:
     # --------------------------------------------------------------- проверка
 
     def verify_signature(self, pdf_bytes: bytes, sig_bytes: bytes) -> bool:
-        """Проверить detached-подпись PDF (извлечение /Signature или вход)."""
-        if not sig_bytes:
-            # Попробовать достать сигнатуру из метаданных самого PDF.
-            try:
-                from pypdf import PdfReader
-
-                meta = PdfReader(io.BytesIO(pdf_bytes)).metadata or {}
-                hexed = meta.get("/Signature")
-                if not hexed:
-                    return False
-                sig_bytes = bytes.fromhex(str(hexed))
-            except Exception:  # noqa: BLE001
-                return False
+        """Проверить detached-подпись загруженного PDF."""
         return self.verify(pdf_bytes, sig_bytes)
 
 

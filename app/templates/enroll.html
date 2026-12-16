@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Настройка 3FA — Cryptography App{% endblock %}
+{% block content %}
+<h1>Пользователь {{ login }} создан</h1>
+<p class="flash ok">Сохраните данные ниже — они показываются один раз.</p>
+
+<div class="panel">
+  <h2>1. TOTP-секрет</h2>
+  <p class="muted">Добавьте ключ в приложение-аутентификатор (Google Authenticator, Aegis, 1Password):</p>
+  <div class="mono">{{ secret }}</div>
+  <p class="muted">Ссылка otpauth:// (можно вставить в приложение вручную):</p>
+  <pre class="plain">{{ uri }}</pre>
+</div>
+
+<div class="panel">
+  <h2>2. Резервные коды (10 одноразовых)</h2>
+  <p class="muted">Заменяют TOTP-фактор при входе. Каждый действует один раз.</p>
+  <pre class="plain">{% for code in codes %}{{ code }}
+{% endfor %}</pre>
+</div>
+
+<a class="btn" href="/">Перейти ко входу</a>
+{% endblock %}

@@ -16,7 +16,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import build_engine, build_session_factory
 from app.core.exceptions import register_exception_handlers
 from app.core.logging_setup import setup_logging
-from app.routers import guest, health, records, ui, auth
+from app.routers import auth, guest, health, records, ui
 from app.services.mail_service import get_mail_backend
 
 logger = logging.getLogger("app")
