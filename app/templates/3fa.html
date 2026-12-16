@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}3FA — Cryptography App{% endblock %}
+{% block content %}
+<h1>Трёхфакторная аутентификация</h1>
+
+<div class="grid2">
+  <div class="panel">
+    <h2>Шаг 1 · Код с e-mail</h2>
+    <!-- Отправка на эндпоинт оркестрации 3FA (Агент 2, C.5). -->
+    <form method="post" action="/auth/verify-email">
+      <input name="code" inputmode="numeric" placeholder="6-значный OTP из письма" required>
+      <button type="submit">Подтвердить e-mail</button>
+    </form>
+  </div>
+
+  <div class="panel">
+    <h2>Шаг 2 · TOTP или код восстановления</h2>
+    <form method="post" action="/auth/verify-totp">
+      <input name="totp" inputmode="numeric" placeholder="Код TOTP (или recovery)">
+      <input name="recovery" placeholder="Одноразовый код восстановления">
+      <button type="submit">Завершить вход</button>
+    </form>
+  </div>
+</div>
+
+<div class="panel">
+  <h2>Привязка TOTP (enrollment)</h2>
+  {% if qr_data_uri %}
+    <img src="{{ qr_data_uri }}" alt="QR для TOTP" width="220" height="220"
+         style="background:#fff;padding:8px;border-radius:8px;">
+    <p class="muted">Отсканируйте QR приложением-аутентификатором.</p>
+  {% else %}
+    <p class="muted">QR-код передаётся на этом шаге как data URI
+      (<code>/3fa?qr=data:image/png;base64,...</code>) — генерируется без
+      внешних библиотек после привязки секрета (эндпоинт агента 2).</p>
+  {% endif %}
+</div>
+{% endblock %}
